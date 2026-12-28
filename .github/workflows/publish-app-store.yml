@@ -34,11 +34,8 @@
 
 name: Publish to App Store (TestFlight)
 
+# Manual-only: run from the Actions tab. Automatic triggers are off on purpose.
 on:
-  # One release ⇒ one build. Triggering only on `release: published` avoids the
-  # duplicate build that a combined release+tag trigger would create.
-  release:
-    types: [published]
   workflow_dispatch:
 
 # Serialize runs per release so a re-trigger cannot start a duplicate concurrent

@@ -5,6 +5,7 @@ name: Play Rollout (halt / resume / complete)
 # (halt on a new FATAL or day-1 UNVERIFIED, resume when telemetry
 # verifies, complete on the day-3 PASS). Dispatch-only — publishing
 # itself still happens exclusively via publish-play-store.yml.
+# Manual-only: run from the Actions tab. Automatic triggers are off on purpose.
 on:
   workflow_dispatch:
     inputs:

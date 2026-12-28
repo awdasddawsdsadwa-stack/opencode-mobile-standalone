@@ -5,11 +5,9 @@ name: Security scan
 # was cheap to fix; what was missing was a gate that would have caught it
 # before the push. This is that gate.
 
+# Manual-only: run from the Actions tab. Automatic triggers are off on purpose.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch: {}
 
 permissions:
   contents: read

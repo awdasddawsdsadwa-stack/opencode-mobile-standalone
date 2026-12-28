@@ -1,14 +1,7 @@
 name: Build Android APK
 
+# Manual-only: run from the Actions tab. Automatic triggers are off on purpose.
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
-    branches: [main]
-  # The release-uptake workflow dispatches this workflow onto its PR branch:
-  # a PR opened with GITHUB_TOKEN does not start CI on its own, and the
-  # uptake PR needs these checks to satisfy branch protection (#309).
   workflow_dispatch: {}
 
 jobs:

@@ -1,9 +1,7 @@
 name: Build Standalone OpenCode APK (ARM64)
 
+# Manual-only: run from the Actions tab. Automatic triggers are off on purpose.
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch: {}
 
 env:

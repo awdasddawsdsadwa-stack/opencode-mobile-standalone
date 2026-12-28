@@ -1,16 +1,7 @@
 name: Publish to Google Play Store
 
+# Manual-only: run from the Actions tab. Automatic triggers are off on purpose.
 on:
-  # Issue #227 (design §2): the `release: published` trigger is RETIRED.
-  # Post-change entry paths are tag push and workflow_dispatch only.
-  # build.yml already creates the GitHub release from the tag, and no
-  # release path depends on the retired trigger (the sentry-fix loop
-  # releases via tag push).
-  # NOTE (2026-11-14): the cua-mid-stream gate job that used to sit below
-  # was REMOVED (triage verdict: STALE gate, publish run 43572233118).
-  # Revival recipe lives in the removal PR body.
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       track:

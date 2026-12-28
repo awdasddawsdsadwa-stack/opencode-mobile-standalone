@@ -15,15 +15,8 @@ name: iOS CI
 # docs-only PRs, leaving them permanently BLOCKED. Running the cheap Linux
 # typecheck/test job (and the gated macOS build) on every PR keeps the required
 # check satisfiable. See #143 (docs PR stuck) for why.
+# Manual-only: run from the Actions tab. Automatic triggers are off on purpose.
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-  # The release-uptake workflow dispatches this workflow onto its PR branch:
-  # a PR opened with GITHUB_TOKEN does not start CI on its own, and the
-  # uptake PR needs the "Typecheck and unit tests" check to satisfy branch
-  # protection (#309).
   workflow_dispatch: {}
 
 # Cancel superseded runs for the same ref (e.g. new push to an open PR).

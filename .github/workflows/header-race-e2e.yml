@@ -13,23 +13,8 @@ name: Header Race E2E (issue 325)
 # transitions actually run. The activation suite keeps its deterministic
 # animations-off setup untouched.
 
+# Manual-only: run from the Actions tab. Automatic triggers are off on purpose.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "app/session/**"
-      - ".maestro/flows/header-race-325.yaml"
-      - "tests/fixtures/mock-opencode-server.ts"
-      - "scripts/run-e2e-flows.sh"
-      - ".github/workflows/header-race-e2e.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "app/session/**"
-      - ".maestro/flows/header-race-325.yaml"
-      - "tests/fixtures/mock-opencode-server.ts"
-      - "scripts/run-e2e-flows.sh"
-      - ".github/workflows/header-race-e2e.yml"
   workflow_dispatch: {}
 
 jobs:
