@@ -1,0 +1,36 @@
+#!/system/bin/sh
+# adbsh '<command>': run a command as Android's shell user (uid 2000) through
+# the app's device bridge, and return that command's exit code.
+#
+# This is a script with a .so name on purpose. Android lets an app execute
+# files only from its native library directory, and only lib*.so files are
+# unpacked there. The app links ~/.local/bin/adbsh to it.
+if [ $# -eq 0 ]; then
+  echo "usage: adbsh '<command>'" >&2
+  exit 2
+fi
+TOKEN=$(cat "${ADBSH_TOKEN_FILE:-$HOME/.bridge-token}" 2>/dev/null)
+if [ -z "$TOKEN" ]; then
+  echo "adbsh: no bridge token; run this inside the app" >&2
+  exit 1
+fi
+HOST=127.0.0.1:4097
+CMD="$*"
+if command -v curl >/dev/null 2>&1; then
+  OUT=$(printf '%s' "$CMD" | curl -s --noproxy '*' -X POST "http://$HOST/exec-raw" \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: text/plain' --data-binary @-)
+else
+  LEN=$(printf '%s' "$CMD" | wc -c)
+  OUT=$(printf 'POST /exec-raw HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' \
+    "$HOST" "$TOKEN" "$LEN" "$CMD" | toybox nc 127.0.0.1 4097 | sed '1,/^.$/d')
+fi
+CODE=${OUT##*\[exit:}
+if [ "$CODE" = "$OUT" ]; then
+  [ -n "$OUT" ] && printf '%s\n' "$OUT" >&2
+  echo "adbsh: the device bridge did not answer" >&2
+  exit 1
+fi
+CODE=${CODE%%\]*}
+BODY=${OUT%\[exit:*}
+[ -n "$BODY" ] && printf '%s' "$BODY"
+exit "$CODE"

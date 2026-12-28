@@ -3,19 +3,21 @@ package expo.modules.standaloneruntime
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import org.json.JSONObject
-import java.io.BufferedReader
+import android.os.PowerManager
+import android.system.Os
 import java.io.File
-import java.io.InputStreamReader
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
+/** Keeps `opencode serve` running on 127.0.0.1 as a foreground service. */
 class OpenCodeServerService : Service() {
 
   companion object {
@@ -27,9 +29,16 @@ class OpenCodeServerService : Service() {
     const val EXTRA_USE_ADB = "useAdbShell"
     const val EXTRA_SERVER_PASSWORD = "serverPassword"
 
+    // Must stay in step with AdbShellBridgeServer.BRIDGE_PORT.
+    private const val BRIDGE_MCP_URL = "http://127.0.0.1:4097/mcp"
+    private const val ADB_HOME = "/data/local/tmp/opencode-home"
     private const val CHANNEL_ID = "opencode_local_server"
     private const val NOTIFICATION_ID = 40961
     private const val MAX_LOG_LINES = 500
+    private const val MAX_RESTARTS = 5
+    private const val RESTART_WINDOW_MS = 10 * 60_000L
+    // Upper bound for one uninterrupted agent run with the screen off.
+    private const val WAKE_LOCK_MS = 60 * 60_000L
 
     private val lock = Any()
     private val logs = ArrayDeque<String>(MAX_LOG_LINES)
@@ -44,359 +53,368 @@ class OpenCodeServerService : Service() {
     @Volatile private var startedAt: Long? = null
     @Volatile private var lastError: String? = null
     @Volatile private var runningViaAdb = false
+    private var wakeLock: PowerManager.WakeLock? = null
+    // The service instance that launched the current server; see onDestroy.
+    @Volatile private var owner: OpenCodeServerService? = null
 
     fun findBinary(context: Context): File? {
-      val nativeBinary = File(context.applicationInfo.nativeLibraryDir, "libopencode.so")
-      if (nativeBinary.exists() && nativeBinary.canExecute()) {
-        return nativeBinary
-      }
-      if (nativeBinary.exists()) {
-        nativeBinary.setExecutable(true, false)
-        if (nativeBinary.canExecute()) return nativeBinary
-      }
-      val localBinary = File(context.filesDir, "bin/opencode")
-      if (localBinary.exists()) {
-        localBinary.setExecutable(true, false)
-        if (localBinary.canExecute()) return localBinary
-      }
-      return null
+      val candidates = listOf(
+        File(context.applicationInfo.nativeLibraryDir, "libopencode.so"),
+        File(context.filesDir, "bin/opencode"),
+      )
+      return candidates.firstOrNull { it.exists() && (it.canExecute() || it.setExecutable(true, false)) && it.canExecute() }
     }
 
-    fun defaultWorkDir(context: Context): String {
-      val dir = File(context.filesDir, "workspace")
-      if (!dir.exists()) dir.mkdirs()
-      return dir.absolutePath
-    }
+    fun homeDir(context: Context): File = File(context.filesDir, "home").apply { mkdirs() }
+    fun configDir(context: Context): File = File(homeDir(context), ".config/opencode").apply { mkdirs() }
+
+    fun defaultWorkDir(context: Context): String =
+      File(context.filesDir, "workspace").apply { mkdirs() }.absolutePath
+
+    private fun tokenFile(context: Context) = File(homeDir(context), ".bridge-token")
+
+    /** Environment for anything we launch in the app sandbox: server, terminal, one-off commands. */
+    fun sandboxEnv(context: Context): Map<String, String> = AgentEnvironment.environment(
+      home = homeDir(context),
+      nativeLibDir = context.applicationInfo.nativeLibraryDir,
+      tmp = File(context.cacheDir, "tmp").apply { mkdirs() },
+      tokenFile = tokenFile(context),
+    )
 
     fun appendLog(line: String) {
       synchronized(logs) {
-        if (logs.size >= MAX_LOG_LINES) {
-          logs.removeFirst()
-        }
+        if (logs.size >= MAX_LOG_LINES) logs.removeFirst()
         logs.addLast(line)
       }
     }
 
-    fun getLogs(limit: Int): List<String> {
-      synchronized(logs) {
-        val count = limit.coerceIn(1, MAX_LOG_LINES)
-        return logs.toList().takeLast(count)
-      }
-    }
+    fun getLogs(limit: Int): List<String> =
+      synchronized(logs) { logs.toList().takeLast(limit.coerceIn(1, MAX_LOG_LINES)) }
 
     fun getStatus(): Map<String, Any?> {
-      val alive = if (runningViaAdb) {
-        running && AdbShellManager.isConnected()
-      } else {
-        val p = process
-        running && p != null && p.isAlive
-      }
-      if (!alive && running) {
-        running = false
-        currentPid = null
-      }
+      val alive = running && if (runningViaAdb) AdbShellManager.isConnected() else process?.isAlive == true
       return mapOf(
         "running" to alive,
         "port" to currentPort,
-        "pid" to currentPid,
+        "pid" to if (alive) currentPid else null,
         "workDir" to currentWorkDir,
         "proxyUrl" to currentProxy,
         "url" to if (alive) "http://127.0.0.1:$currentPort" else null,
-        "startedAt" to startedAt,
-        "lastError" to lastError
+        "startedAt" to if (alive) startedAt else null,
+        "viaDeviceShell" to runningViaAdb,
+        "lastError" to lastError,
       )
     }
 
     fun stopServer(context: Context) {
+      killServer()
+      setAgentBusy(context, false)
+      runCatching { context.stopService(Intent(context, OpenCodeServerService::class.java)) }
+    }
+
+    private fun killServer() {
       synchronized(lock) {
-        if (runningViaAdb && AdbShellManager.isConnected()) {
-          runCatching {
-            AdbShellManager.execShell("pkill -f 'libopencode.so serve' || true")
-          }
-        }
-        runCatching { process?.destroy() }
-        runCatching { process?.destroyForcibly() }
+        val old = process
+        // Cleared first, so the exit watcher treats this as intentional and doesn't restart it.
         process = null
         running = false
-        runningViaAdb = false
         currentPid = null
         startedAt = null
+        if (runningViaAdb && AdbShellManager.isConnected()) {
+          // The bracket keeps pkill from matching its own command line.
+          runCatching { AdbShellManager.exec("pkill -f '[l]ibopencode.so serve'", 10) }
+        }
+        runningViaAdb = false
+        if (old != null) {
+          old.destroy()
+          // The port is only free once the process is gone.
+          if (!old.waitFor(3, TimeUnit.SECONDS)) old.destroyForcibly().waitFor(2, TimeUnit.SECONDS)
+        }
       }
-      runCatching {
-        context.stopService(Intent(context, OpenCodeServerService::class.java))
+    }
+
+    /** Hold the CPU only while the agent works: with the screen off, Android would otherwise stall it. */
+    @Synchronized
+    fun setAgentBusy(context: Context, busy: Boolean) {
+      if (busy) {
+        val held = wakeLock ?: (context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager)
+          .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "opencode:agent-run")
+          .apply { setReferenceCounted(false) }
+          .also { wakeLock = it }
+        held.acquire(WAKE_LOCK_MS)
+      } else {
+        wakeLock?.let { if (it.isHeld) it.release() }
       }
     }
   }
+
+  private data class Launch(
+    val port: Int,
+    val workDir: String,
+    val proxyUrl: String?,
+    val useAdb: Boolean,
+    val password: String,
+  )
+
+  @Volatile private var destroyed = false
+  private val restarts = ArrayDeque<Long>()
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
+    val port = intent?.getIntExtra(EXTRA_PORT, 4096) ?: 4096
+    // Must happen for every start, including ones we are about to refuse.
+    startInForeground(port)
+    if (intent == null || intent.action == ACTION_STOP) {
       stopSelf()
       return START_NOT_STICKY
     }
 
+    AdbShellManager.init(this)
+    AdbShellBridgeServer.start(AgentEnvironment.loadOrCreateToken(tokenFile(this)))
+
+    val password = intent.getStringExtra(EXTRA_SERVER_PASSWORD)?.takeIf { it.isNotBlank() }
+    if (password == null) {
+      // Any app on the phone can reach this port; never open it unprotected.
+      lastError = "Refusing to start the server without a password"
+      appendLog("[error] $lastError")
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    val launch = Launch(
+      port = port,
+      workDir = intent.getStringExtra(EXTRA_WORKDIR)?.takeIf { it.isNotBlank() } ?: defaultWorkDir(this),
+      proxyUrl = intent.getStringExtra(EXTRA_PROXY)?.takeIf { it.isNotBlank() },
+      useAdb = intent.getBooleanExtra(EXTRA_USE_ADB, false),
+      password = password,
+    )
+    executor.execute { start(launch) }
+    // Redeliver, not sticky: a sticky restart arrives without the password and settings.
+    return START_REDELIVER_INTENT
+  }
+
+  private fun startInForeground(port: Int) {
     ensureNotificationChannel()
-    AdbShellBridgeServer.start()
-    val notification = buildNotification(intent?.getIntExtra(EXTRA_PORT, 4096) ?: 4096)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    } else {
-      startForeground(NOTIFICATION_ID, notification)
+    val notification = buildNotification(port)
+    when {
+      // dataSync services are killed after 6 hours a day on Android 15+.
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+      else -> startForeground(NOTIFICATION_ID, notification)
     }
-
-    val port = intent?.getIntExtra(EXTRA_PORT, 4096) ?: 4096
-    val workDir = intent?.getStringExtra(EXTRA_WORKDIR)?.takeIf { it.isNotBlank() }
-      ?: defaultWorkDir(this)
-    val proxyUrl = intent?.getStringExtra(EXTRA_PROXY)?.takeIf { it.isNotBlank() }
-    val useAdb = intent?.getBooleanExtra(EXTRA_USE_ADB, false) ?: false
-    val serverPassword = intent?.getStringExtra(EXTRA_SERVER_PASSWORD)?.takeIf { it.isNotBlank() }
-
-    executor.execute {
-      launchProcess(port, workDir, proxyUrl, useAdb, serverPassword)
-    }
-
-    return START_STICKY
   }
 
+  /** Bring the agent's home directory up to date. Only our own files and marked blocks are touched. */
+  private fun prepareHome(workDir: File) {
+    val home = homeDir(this)
+    val config = configDir(this)
+    val bin = File(home, ".local/bin").apply { mkdirs() }
+    listOf(".local/share", ".local/state", ".cache").forEach { File(home, it).mkdirs() }
+    File(home, ".shinit").writeText(AgentEnvironment.shinit(bin.absolutePath))
 
-  private fun writeAgentInstructions(homeDir: File, configDir: File, workFile: File) {
-    val localBinDir = File(homeDir, ".local/bin").apply { mkdirs() }
-    val adbScript = File(homeDir, "adb-shell.sh")
-    val shinitFile = File(homeDir, ".shinit")
-    val d = '$'
-    shinitFile.writeText(
-      """export PATH="${localBinDir.absolutePath}:/data/local/tmp/re-tools/bin:${d}PATH"
-export PAGER=cat
-export GIT_PAGER=cat
-export GIT_TERMINAL_PROMPT=0
-alias ll='ls -la'
-adbsh() { /system/bin/sh "${adbScript.absolutePath}" "${d}*"; }
-""".trimIndent()
+    // Links, not copies: Android refuses to execute files from app data, but
+    // follows a link into the native library directory.
+    link("${applicationInfo.nativeLibraryDir}/libadbsh.so", File(bin, "adbsh"))
+    link("${applicationInfo.nativeLibraryDir}/libopencode.so", File(bin, "opencode"))
+    val sdcard = File(home, "sdcard")
+    if (!sdcard.exists()) link("/sdcard", sdcard)
+
+    val configFile = File(config, "opencode.json")
+    val existing = if (configFile.exists()) configFile.readText() else null
+    when (val merged = AgentEnvironment.mergeConfig(existing, BRIDGE_MCP_URL, AgentEnvironment.loadOrCreateToken(tokenFile(this)))) {
+      is AgentEnvironment.ConfigResult.Write -> AgentEnvironment.writeAtomic(configFile, merged.content)
+      is AgentEnvironment.ConfigResult.Invalid ->
+        appendLog("[warn] opencode.json could not be read (${merged.reason}). It was left alone; device tools stay off until it is fixed.")
+      AgentEnvironment.ConfigResult.Unchanged -> Unit
+    }
+
+    val agents = File(config, "AGENTS.md")
+    val before = if (agents.exists()) agents.readText() else ""
+    val after = AgentEnvironment.upsertManagedBlock(
+      before,
+      AgentEnvironment.instructions(
+        AgentEnvironment.Paths(home.absolutePath, workDir.absolutePath, Workspaces.isShared(workDir)),
+      ),
     )
+    if (after != before) AgentEnvironment.writeAtomic(agents, after)
+
+    // Older builds wrote the same text into the project. Remove it only if nobody has edited it since.
+    val projectAgents = File(workDir, "AGENTS.md")
+    if (projectAgents.isFile && runCatching { AgentEnvironment.isLegacyGenerated(projectAgents.readText()) }.getOrDefault(false)) {
+      projectAgents.delete()
+    }
+    File(config, "skills/android-device-shell/SKILL.md").takeIf { it.isFile }?.parentFile?.deleteRecursively()
+    val skill = File(config, "skills/android-device/SKILL.md")
+    if (!skill.isFile || skill.readText() != AgentEnvironment.skill()) AgentEnvironment.writeAtomic(skill, AgentEnvironment.skill())
+  }
+
+  private fun link(target: String, at: File) {
     runCatching {
-      val sdcardLink = File(homeDir, "sdcard")
-      if (!sdcardLink.exists()) {
-        Runtime.getRuntime().exec(arrayOf("ln", "-s", "/sdcard", sdcardLink.absolutePath)).waitFor()
-      }
-    }
-    adbScript.writeText(
-      """#!/system/bin/sh
-CMD="${d}*"
-if command -v curl >/dev/null 2>&1; then
-  curl -s -X POST http://127.0.0.1:4097/exec-raw -H "Content-Type: text/plain" --data-binary "${d}CMD"
-else
-  LEN=${d}(printf '%s' "${d}CMD" | wc -c)
-  printf 'POST /exec-raw HTTP/1.1\r\nHost: 127.0.0.1:4097\r\nContent-Type: text/plain\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "${d}LEN" "${d}CMD" | toybox nc 127.0.0.1 4097 | sed '1,/^\r$/d'
-fi
-""".trimIndent()
-    )
-
-    val globalOpenCodeDir = File(configDir, "opencode").apply { mkdirs() }
-
-    // Register android_device MCP server in ~/.config/opencode/opencode.json
-    val configFile = File(globalOpenCodeDir, "opencode.json")
-    val rootJson = runCatching {
-      if (configFile.exists()) JSONObject(configFile.readText()) else JSONObject()
-    }.getOrDefault(JSONObject())
-    val mcpObj = rootJson.optJSONObject("mcp") ?: JSONObject()
-    if (!mcpObj.has("android_device")) {
-      mcpObj.put(
-        "android_device",
-        JSONObject()
-          .put("type", "remote")
-          .put("url", "http://127.0.0.1:4097/mcp")
-          .put("enabled", true)
-      )
-      rootJson.put("mcp", mcpObj)
-      configFile.writeText(rootJson.toString(2))
-    }
-
-    // Seed built-in Skill for Android Device Shell & Workspace workflows
-    val skillDir = File(globalOpenCodeDir, "skills/android-device-shell").apply { mkdirs() }
-    val skillFile = File(skillDir, "SKILL.md")
-    if (!skillFile.exists()) {
-      skillFile.writeText(
-        """---
-name: android-device-shell
-description: Access Android /sdcard, /sdcard/Android/data, package manager, and device-wide files via the built-in Device Shell MCP tools (uid 2000).
----
-# Android Device Shell (uid 2000)
-- Prefer the `android_device` MCP tools (`device_status`, `device_shell`, `device_list_dir`, `device_read_file`, `device_write_file`) whenever available.
-- Fallback via bash: `adbsh "<command>"` or `/system/bin/sh ${adbScript.absolutePath} "<command>"`.
-- For normal project files and git repos, work directly inside `${workFile.absolutePath}` (`files/workspace`).
-""".trimIndent()
-      )
-    }
-
-    val agentsMd = """# OpenCode Standalone Android Environment
-
-You are running directly on an Android device inside **OpenCode Standalone**.
-
-## Built-in Device Shell (Wireless ADB · uid 2000)
-This app provides a built-in privileged **Device Shell** via the `android_device` MCP server (`http://127.0.0.1:4097/mcp`) and `/exec-raw` bridge:
-- **MCP tools (preferred):** `device_status`, `device_shell`, `device_list_dir`, `device_read_file`, `device_write_file`.
-- **Shell fallback:** `adbsh "<cmd>"` or `/system/bin/sh ${adbScript.absolutePath} "<cmd>"` (or `curl -s http://127.0.0.1:4097/status`).
-
-Always check `device_status` or `127.0.0.1:4097/status` before saying you lack access to `/sdcard`, `/sdcard/Android/data`, `/storage/emulated/0/Android/data`, `/data/local/tmp`, `pm`, `am`, `dumpsys`, `settings`, or `logcat`.
-
-## Desktop-like Workspace & Shell Ergonomics
-- Project workspace: `${workFile.absolutePath}` (full read/write/edit/git access).
-- `ENV` (`~/.shinit`), `PAGER=cat`, `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, and `PATH` (`~/.local/bin:/data/local/tmp/re-tools/bin:...`) are preconfigured so tools never hang on interactive pagers or prompts.
-- Batch related checks into one shell command instead of multiple round-trips.
-""".trimIndent()
-
-    File(globalOpenCodeDir, "AGENTS.md").writeText(agentsMd)
-    File(workFile, "AGENTS.md").writeText(agentsMd)
+      val current = runCatching { Os.readlink(at.path) }.getOrNull()
+      if (current == target) return
+      if (current != null || at.exists()) at.delete()
+      Os.symlink(target, at.path)
+    }.onFailure { appendLog("[warn] Could not link ${at.name}: ${it.message}") }
   }
 
-  private fun launchProcess(port: Int, workDir: String, proxyUrl: String?, useAdb: Boolean, serverPassword: String?) {
+  private fun start(launch: Launch) {
+    killServer()
     synchronized(lock) {
-      runCatching { process?.destroyForcibly() }
-      process = null
-      running = false
+      if (destroyed) return
+      owner = this
       lastError = null
-
       val binary = findBinary(this)
       if (binary == null) {
-        lastError = "Embedded opencode binary (libopencode.so) not found in ${applicationInfo.nativeLibraryDir}"
-        appendLog("[error] $lastError")
-        stopSelf()
+        fail("The opencode engine is missing from this build (no libopencode.so in ${applicationInfo.nativeLibraryDir})")
         return
       }
+      val workDir = File(launch.workDir)
+      if (!workDir.isDirectory && !workDir.mkdirs()) {
+        fail("Can't open the workspace ${launch.workDir}. Allow file access, or choose another workspace.")
+        return
+      }
+      runCatching { prepareHome(workDir) }.onFailure { appendLog("[warn] Preparing the agent environment failed: ${it.message}") }
 
-      val workFile = File(workDir)
-      if (!workFile.exists()) workFile.mkdirs()
+      currentPort = launch.port
+      currentWorkDir = launch.workDir
+      currentProxy = launch.proxyUrl
 
-      val homeDir = File(filesDir, "home").apply { mkdirs() }
-      val configDir = File(homeDir, ".config").apply { mkdirs() }
-      val dataDir = File(homeDir, ".local/share").apply { mkdirs() }
-      val tmpDir = File(cacheDir, "tmp").apply { mkdirs() }
-      writeAgentInstructions(homeDir, configDir, workFile)
+      if (launch.useAdb) {
+        val problem = startViaDeviceShell(launch, binary)
+        if (problem == null) return
+        lastError = "Device-shell mode failed, running in the app sandbox instead: $problem"
+        appendLog("[warn] $lastError")
+      }
+      startLocal(launch, binary, workDir)
+    }
+  }
 
-      currentPort = port
-      currentWorkDir = workDir
-      currentProxy = proxyUrl
+  private fun fail(message: String) {
+    lastError = message
+    running = false
+    appendLog("[error] $message")
+    stopSelf()
+  }
 
-      if (useAdb && AdbShellManager.isConnected()) {
-        try {
-          val proxyPrefix = if (!proxyUrl.isNullOrBlank()) {
-            "HTTP_PROXY='${proxyUrl.replace("'", "")}' HTTPS_PROXY='${proxyUrl.replace("'", "")}' "
-          } else ""
-          val shellCmd = "cd '${workDir.replace("'", "")}' && " +
-            "HOME='${homeDir.absolutePath}' XDG_CONFIG_HOME='${configDir.absolutePath}' " +
-            "XDG_DATA_HOME='${dataDir.absolutePath}' TMPDIR='${tmpDir.absolutePath}' " +
-            proxyPrefix +
-            (if (!serverPassword.isNullOrBlank()) "OPENCODE_SERVER_USERNAME=opencode OPENCODE_SERVER_PASSWORD='${serverPassword.replace("'", "")}' " else "") +
-            "nohup '${binary.absolutePath}' serve --hostname 127.0.0.1 --port $port >/data/local/tmp/opencode-serve.log 2>&1 </dev/null & echo \$!"
-          val res = AdbShellManager.execShell(shellCmd)
-          val pidVal = res["stdout"]?.toString()?.trim()?.toIntOrNull()
-          runningViaAdb = true
-          running = true
-          currentPid = pidVal
-          startedAt = System.currentTimeMillis()
-          appendLog("[adb-shell] Started opencode serve on 127.0.0.1:$port (pid=$pidVal, uid=2000)")
-          return
-        } catch (t: Throwable) {
-          lastError = "ADB shell launch failed, falling back to app sandbox: ${t.message}"
-          appendLog("[warn] $lastError")
+  private fun startLocal(launch: Launch, binary: File, workDir: File) {
+    try {
+      val pb = ProcessBuilder(binary.absolutePath, "serve", "--hostname", "127.0.0.1", "--port", launch.port.toString())
+        .directory(workDir)
+        .redirectErrorStream(true)
+      val env = pb.environment()
+      env.putAll(sandboxEnv(this))
+      env["TERM"] = "xterm-256color"
+      env["OPENCODE_SERVER_USERNAME"] = "opencode"
+      env["OPENCODE_SERVER_PASSWORD"] = launch.password
+      launch.proxyUrl?.let { proxy ->
+        listOf("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy").forEach { env[it] = proxy }
+        // Without this the server would send its own loopback calls (MCP) to the proxy.
+        env["NO_PROXY"] = "127.0.0.1,localhost"
+        env["no_proxy"] = "127.0.0.1,localhost"
+      }
+      val proc = pb.start()
+      process = proc
+      running = true
+      startedAt = System.currentTimeMillis()
+      currentPid = runCatching {
+        proc.javaClass.getDeclaredField("pid").apply { isAccessible = true }.getInt(proc)
+      }.getOrNull()
+      appendLog("[local] opencode serve starting on 127.0.0.1:${launch.port} in ${launch.workDir}")
+      executor.execute { watch(proc, launch) }
+    } catch (t: Throwable) {
+      fail("Could not start opencode: ${t.message ?: t.javaClass.simpleName}")
+    }
+  }
+
+  private fun watch(proc: Process, launch: Launch) {
+    runCatching { proc.inputStream.bufferedReader().forEachLine { appendLog(it) } }
+    val code = runCatching { proc.waitFor() }.getOrNull()
+    // process is no longer ours when it was stopped or replaced on purpose.
+    if (process !== proc) return
+    running = false
+    currentPid = null
+    lastError = "opencode stopped unexpectedly (code $code)"
+    appendLog("[error] $lastError")
+    val now = System.currentTimeMillis()
+    synchronized(restarts) {
+      while (restarts.isNotEmpty() && now - restarts.first() > RESTART_WINDOW_MS) restarts.removeFirst()
+      if (restarts.size >= MAX_RESTARTS) {
+        fail("opencode keeps stopping (code $code). See the log in Settings > On-device engine.")
+        return
+      }
+      restarts.addLast(now)
+    }
+    Thread.sleep(1000L shl (restarts.size - 1).coerceAtMost(4))
+    if (!destroyed && process === proc) {
+      appendLog("[local] Restarting (${restarts.size}/$MAX_RESTARTS)")
+      start(launch)
+    }
+  }
+
+  /** Runs the server as uid 2000. Returns why it can't, or null once it is up. */
+  private fun startViaDeviceShell(launch: Launch, binary: File): String? {
+    if (!AdbShellManager.ensureConnected()) return "phone access is not connected"
+    val q = DeviceTools.Companion::quote
+    return try {
+      // uid 2000 can't enter the app's private folders, so it needs its own home and a shared workspace.
+      val check = AdbShellManager.exec(
+        "umask 077; mkdir -p $ADB_HOME/.config/opencode && [ -x ${q(binary.absolutePath)} ] && [ -w ${q(launch.workDir)} ]", 10,
+      )
+      if (check.exitCode != 0) return "the device shell can't use the workspace ${launch.workDir}; choose one on shared storage"
+      listOf("opencode.json", "AGENTS.md").forEach { name ->
+        File(configDir(this), name).takeIf { it.isFile }?.let {
+          AdbShellManager.push(it.readBytes(), "$ADB_HOME/.config/opencode/$name")
         }
       }
-
-      try {
-        val pb = ProcessBuilder(
-          binary.absolutePath,
-          "serve",
-          "--hostname",
-          "127.0.0.1",
-          "--port",
-          port.toString()
-        )
-        pb.directory(workFile)
-        pb.redirectErrorStream(true)
-        val env = pb.environment()
-        val localBinDir = File(homeDir, ".local/bin").apply { mkdirs() }
-        val shinitFile = File(homeDir, ".shinit")
-        env["HOME"] = homeDir.absolutePath
-        env["XDG_CONFIG_HOME"] = configDir.absolutePath
-        env["XDG_DATA_HOME"] = dataDir.absolutePath
-        env["TMPDIR"] = tmpDir.absolutePath
-        env["ENV"] = shinitFile.absolutePath
-        env["PAGER"] = "cat"
-        env["GIT_PAGER"] = "cat"
-        env["GIT_TERMINAL_PROMPT"] = "0"
-        env["PATH"] = "${localBinDir.absolutePath}:/data/local/tmp/re-tools/bin:${applicationInfo.nativeLibraryDir}:/system/bin:/system/xbin"
-        env["TERM"] = "xterm-256color"
-        if (!serverPassword.isNullOrBlank()) {
-          env["OPENCODE_SERVER_USERNAME"] = "opencode"
-          env["OPENCODE_SERVER_PASSWORD"] = serverPassword
-        }
-        if (!proxyUrl.isNullOrBlank()) {
-          env["HTTP_PROXY"] = proxyUrl
-          env["HTTPS_PROXY"] = proxyUrl
-          env["http_proxy"] = proxyUrl
-          env["https_proxy"] = proxyUrl
-        }
-
-        val proc = pb.start()
-        process = proc
-        runningViaAdb = false
-        running = true
-        startedAt = System.currentTimeMillis()
-        currentPid = runCatching {
-          val f = proc.javaClass.getDeclaredField("pid")
-          f.isAccessible = true
-          f.getInt(proc)
-        }.getOrNull()
-
-        appendLog("[local] Started opencode serve on 127.0.0.1:$port (workDir=$workDir)")
-
-        executor.execute {
-          try {
-            BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-              var line: String?
-              while (reader.readLine().also { line = it } != null) {
-                line?.let { appendLog(it) }
-              }
-            }
-          } catch (_: Throwable) {
-          } finally {
-            val code = runCatching { proc.waitFor() }.getOrNull()
-            appendLog("[local] opencode serve exited (code=$code)")
-            if (process === proc) {
-              running = false
-              currentPid = null
-            }
-          }
-        }
-      } catch (t: Throwable) {
-        lastError = t.message ?: t.javaClass.simpleName
-        running = false
-        appendLog("[error] Failed to start opencode serve: $lastError")
-        stopSelf()
+      val env = buildString {
+        append("HOME=$ADB_HOME XDG_CONFIG_HOME=$ADB_HOME/.config XDG_DATA_HOME=$ADB_HOME/.local/share ")
+        append("TMPDIR=/data/local/tmp PAGER=cat GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 ")
+        append("PATH=/data/local/tmp/re-tools/bin:\$PATH ")
+        append("OPENCODE_SERVER_USERNAME=opencode OPENCODE_SERVER_PASSWORD=${q(launch.password)} ")
+        launch.proxyUrl?.let { append("HTTP_PROXY=${q(it)} HTTPS_PROXY=${q(it)} NO_PROXY=127.0.0.1,localhost ") }
       }
+      val res = AdbShellManager.exec(
+        "chmod 600 $ADB_HOME/.config/opencode/*; cd ${q(launch.workDir)} || exit 1; umask 077; " +
+          "$env nohup ${q(binary.absolutePath)} serve --hostname 127.0.0.1 --port ${launch.port} " +
+          ">$ADB_HOME/serve.log 2>&1 </dev/null & P=\$!; sleep 2; kill -0 \$P && echo \$P || { tail -n 5 $ADB_HOME/serve.log; exit 1; }",
+        20,
+      )
+      val pid = res.stdout.trim().lines().lastOrNull()?.toIntOrNull()
+      if (res.exitCode != 0 || pid == null) return DeviceTools.formatResult(res).trim().ifEmpty { "it exited right away" }
+      runningViaAdb = true
+      running = true
+      currentPid = pid
+      startedAt = System.currentTimeMillis()
+      appendLog("[device-shell] opencode serve running on 127.0.0.1:${launch.port} (pid $pid, uid 2000)")
+      null
+    } catch (t: Throwable) {
+      t.message ?: t.javaClass.simpleName
     }
   }
 
   override fun onDestroy() {
     super.onDestroy()
+    destroyed = true
     AdbShellBridgeServer.stop()
-    runCatching { process?.destroyForcibly() }
-    process = null
-    running = false
-    currentPid = null
+    setAgentBusy(this, false)
+    // Waits for the process to exit, so keep it off the main thread. By the
+    // time it runs, a restart may have started a new server we must not kill.
+    executor.execute { if (owner === this) killServer() }
+  }
+
+  /** Android 15+ calls this when a time-limited service runs out; not stopping here crashes the app. */
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    appendLog("[warn] Android stopped the background server (time limit). Open the app to start it again.")
+    stopSelf()
   }
 
   private fun ensureNotificationChannel() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val manager = getSystemService(NotificationManager::class.java)
-      val channel = NotificationChannel(
-        CHANNEL_ID,
-        "OpenCode Local Server",
-        NotificationManager.IMPORTANCE_LOW
-      )
-      manager.createNotificationChannel(channel)
-    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val channel = NotificationChannel(CHANNEL_ID, "On-device engine", NotificationManager.IMPORTANCE_LOW)
+    channel.setShowBadge(false)
+    getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
   }
 
   private fun buildNotification(port: Int): Notification {
@@ -406,11 +424,19 @@ Always check `device_status` or `127.0.0.1:4097/status` before saying you lack a
       @Suppress("DEPRECATION")
       Notification.Builder(this)
     }
+    val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    packageManager.getLaunchIntentForPackage(packageName)?.let {
+      builder.setContentIntent(PendingIntent.getActivity(this, 0, it, flags))
+    }
+    val stop = PendingIntent.getService(this, 1, Intent(this, OpenCodeServerService::class.java).setAction(ACTION_STOP), flags)
+    @Suppress("DEPRECATION")
+    builder.addAction(Notification.Action.Builder(0, "Stop", stop).build())
     return builder
-      .setContentTitle("OpenCode Standalone Server")
-      .setContentText("Running locally on 127.0.0.1:$port")
+      .setContentTitle("OpenCode is running on this phone")
+      .setContentText("Tap to open. Port $port, this device only.")
       .setSmallIcon(android.R.drawable.stat_notify_sync)
       .setOngoing(true)
+      .setShowWhen(false)
       .build()
   }
 }

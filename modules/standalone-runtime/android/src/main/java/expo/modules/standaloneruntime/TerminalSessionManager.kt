@@ -12,6 +12,7 @@ import java.util.concurrent.Executors
 object TerminalSessionManager {
   private interface SessionHandle {
     fun writeInput(data: String)
+    fun interrupt()
     fun close()
   }
 
@@ -27,35 +28,37 @@ object TerminalSessionManager {
   ): String {
     val sessionId = UUID.randomUUID().toString().take(12)
 
+    // One writer thread per session: a shared pool could deliver lines out of order.
+    val writer = Executors.newSingleThreadExecutor()
+
     if (useAdb) {
       val stream: AdbShellStream = AdbShellManager.openShellStream()
-      val handle = object : SessionHandle {
+      val pidFile = "/data/local/tmp/.opencode-term-$sessionId"
+      sessions[sessionId] = object : SessionHandle {
         override fun writeInput(data: String) {
-          pool.execute {
-            runCatching { stream.write(data) }
-          }
+          writer.execute { runCatching { stream.write(data) } }
+        }
+        override fun interrupt() {
+          pool.execute { runCatching { AdbShellManager.exec("pkill -INT -P \$(cat $pidFile)", 5) } }
         }
         override fun close() {
           runCatching { stream.close() }
+          writer.shutdown()
+          pool.execute { runCatching { AdbShellManager.exec("rm -f $pidFile", 5) } }
         }
       }
-      sessions[sessionId] = handle
 
       pool.execute {
         var exitCode = 0
+        val out = Utf8Stream()
+        val err = Utf8Stream()
         try {
-          val initCmd = if (workDir.isNotBlank()) "cd '${workDir.replace("'", "")}' 2>/dev/null; id\n" else "id\n"
-          stream.write(initCmd)
+          val cd = if (workDir.isBlank()) "" else "cd ${DeviceTools.quote(workDir)} 2>/dev/null || cd /sdcard; "
+          stream.write("echo \$\$ > $pidFile; ${cd}id; pwd\n")
           while (true) {
             when (val pkt = stream.read()) {
-              is AdbShellPacket.StdOut -> {
-                val txt = String(pkt.payload, Charsets.UTF_8)
-                if (txt.isNotEmpty()) onOutput(sessionId, "stdout", txt)
-              }
-              is AdbShellPacket.StdError -> {
-                val txt = String(pkt.payload, Charsets.UTF_8)
-                if (txt.isNotEmpty()) onOutput(sessionId, "stderr", txt)
-              }
+              is AdbShellPacket.StdOut -> out.decode(pkt.payload).let { if (it.isNotEmpty()) onOutput(sessionId, "stdout", it) }
+              is AdbShellPacket.StdError -> err.decode(pkt.payload).let { if (it.isNotEmpty()) onOutput(sessionId, "stderr", it) }
               is AdbShellPacket.Exit -> {
                 exitCode = pkt.payload.firstOrNull()?.toInt() ?: 0
                 break
@@ -64,80 +67,70 @@ object TerminalSessionManager {
             }
           }
         } catch (t: Throwable) {
-          onOutput(sessionId, "stderr", "\n[ADB stream closed: ${t.message ?: "disconnected"}]\n")
+          if (sessions.containsKey(sessionId)) {
+            onOutput(sessionId, "stderr", "\n[Device shell closed: ${t.message ?: "disconnected"}]\n")
+          }
           exitCode = -1
         } finally {
-          sessions.remove(sessionId)
-          runCatching { stream.close() }
+          sessions.remove(sessionId)?.close()
           onExit(sessionId, exitCode)
         }
       }
       return sessionId
     }
 
-    // App Sandbox interactive /system/bin/sh session
-    val dir = File(workDir.ifBlank { OpenCodeServerService.defaultWorkDir(context) }).apply {
-      if (!exists()) mkdirs()
-    }
-    val homeDir = File(context.filesDir, "home").apply { mkdirs() }
-    val localBinDir = File(homeDir, ".local/bin").apply { mkdirs() }
-    val shinitFile = File(homeDir, ".shinit")
-
-    val pb = ProcessBuilder("/system/bin/sh", "-i")
-    pb.directory(dir)
-    val env = pb.environment()
-    env["HOME"] = homeDir.absolutePath
-    env["ENV"] = shinitFile.absolutePath
-    env["PAGER"] = "cat"
-    env["GIT_PAGER"] = "cat"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["TERM"] = "dumb"
-    env["PATH"] = "${localBinDir.absolutePath}:/data/local/tmp/re-tools/bin:${context.applicationInfo.nativeLibraryDir}:/system/bin:/system/xbin"
-
+    val dir = File(workDir.ifBlank { OpenCodeServerService.defaultWorkDir(context) }).apply { mkdirs() }
+    val env = OpenCodeServerService.sandboxEnv(context)
+    val pidFile = File(env.getValue("TMPDIR"), "term-$sessionId.pid")
+    // exec keeps the pid, which is how Ctrl+C finds what the shell is running:
+    // there is no tty here, so writing 0x03 to its stdin would do nothing.
+    val pb = ProcessBuilder("/system/bin/sh", "-c", "echo \$\$ > ${DeviceTools.quote(pidFile.path)}; exec /system/bin/sh -i")
+      .directory(if (dir.isDirectory) dir else File(OpenCodeServerService.defaultWorkDir(context)))
+      .redirectErrorStream(true)
+    pb.environment().putAll(env)
+    pb.environment()["TERM"] = "dumb"
     val proc = pb.start()
     val stdin: OutputStream = proc.outputStream
 
-    val handle = object : SessionHandle {
+    sessions[sessionId] = object : SessionHandle {
       override fun writeInput(data: String) {
-        pool.execute {
+        writer.execute {
           runCatching {
             stdin.write(data.toByteArray(Charsets.UTF_8))
             stdin.flush()
           }
         }
       }
+      override fun interrupt() {
+        pool.execute {
+          runCatching {
+            val pid = pidFile.readText().trim().toInt()
+            ProcessBuilder("/system/bin/pkill", "-INT", "-P", pid.toString()).start().waitFor()
+          }
+        }
+      }
       override fun close() {
         runCatching { stdin.close() }
         runCatching { proc.destroyForcibly() }
+        writer.shutdown()
+        pidFile.delete()
       }
     }
-    sessions[sessionId] = handle
 
     pool.execute {
       val buf = ByteArray(4096)
+      val decoder = Utf8Stream()
       try {
         while (true) {
           val n = proc.inputStream.read(buf)
-          if (n <= 0) break
-          onOutput(sessionId, "stdout", String(buf, 0, n, Charsets.UTF_8))
+          if (n < 0) break
+          val text = decoder.decode(buf, n)
+          if (text.isNotEmpty()) onOutput(sessionId, "stdout", text)
         }
-      } catch (_: Throwable) {}
-    }
-
-    pool.execute {
-      val buf = ByteArray(4096)
-      try {
-        while (true) {
-          val n = proc.errorStream.read(buf)
-          if (n <= 0) break
-          onOutput(sessionId, "stderr", String(buf, 0, n, Charsets.UTF_8))
-        }
-      } catch (_: Throwable) {}
-    }
-
-    pool.execute {
+      } catch (_: Throwable) {
+      }
       val code = runCatching { proc.waitFor() }.getOrDefault(-1)
-      sessions.remove(sessionId)
+      sessions.remove(sessionId)?.close()
       onExit(sessionId, code)
     }
 
@@ -146,7 +139,7 @@ object TerminalSessionManager {
 
   fun sendInput(sessionId: String, data: String): Boolean {
     val h = sessions[sessionId] ?: return false
-    h.writeInput(data)
+    if (data == "\u0003") h.interrupt() else h.writeInput(data)
     return true
   }
 

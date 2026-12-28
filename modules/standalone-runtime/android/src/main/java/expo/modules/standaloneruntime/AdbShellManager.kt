@@ -8,9 +8,15 @@ import com.flyfishxu.kadb.Kadb
 import com.flyfishxu.kadb.shell.AdbShellStream
 import com.flyfishxu.kadb.cert.KadbCert
 import java.io.File
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
-object AdbShellManager {
+object AdbShellManager : DeviceShell {
   private const val SERVICE_PAIR = "_adb-tls-pairing._tcp."
   private const val SERVICE_CONNECT = "_adb-tls-connect._tcp."
 
@@ -33,7 +39,11 @@ object AdbShellManager {
   @Volatile private var lastError: String? = null
 
   private val lock = Any()
-
+  private val execPool = Executors.newCachedThreadPool()
+  private val reconnectLock = Any()
+  @Volatile private var lastLookupAt = 0L
+  private const val LOOKUP_TIMEOUT_MS = 4_000L
+  private const val LOOKUP_COOLDOWN_MS = 15_000L
 
   fun ensureCertLoaded(context: Context) {
     synchronized(lock) {
@@ -116,6 +126,8 @@ object AdbShellManager {
           override fun onServiceResolved(info: NsdServiceInfo) {
             val host = info.host?.hostAddress ?: return
             if (info.port <= 0) return
+            // mDNS also reports other phones on the same Wi-Fi; only this one is ours.
+            if (!isOwnAddress(host)) return
             target[info.serviceName] = mapOf(
               "name" to info.serviceName,
               "host" to host,
@@ -130,6 +142,19 @@ object AdbShellManager {
       }
     }
   }
+
+  private fun isOwnAddress(host: String): Boolean = runCatching {
+    val address = InetAddress.getByName(host.substringBefore('%'))
+    address.isLoopbackAddress || NetworkInterface.getByInetAddress(address) != null
+  }.getOrDefault(false)
+
+  /** Remember the app context and reconnect in the background if the user paired before. */
+  fun init(context: Context) {
+    appContext = context.applicationContext
+    if (pairedMarker(context).exists()) execPool.execute { runCatching { ensureConnected() } }
+  }
+
+  private fun pairedMarker(context: Context) = File(context.applicationContext.filesDir, "adb_keys/paired")
 
   fun stopDiscovery(): Boolean {
     synchronized(lock) {
@@ -182,6 +207,7 @@ object AdbShellManager {
         lastHost = connectedHost
         lastPort = connectedPort
         cachedUid = idRes.output.trim().ifBlank { "uid=2000(shell)" }
+        appContext?.let { ctx -> runCatching { pairedMarker(ctx).createNewFile() } }
       } catch (t: Throwable) {
         kadb = null
         connectedHost = null
@@ -204,20 +230,41 @@ object AdbShellManager {
     }
   }
 
-  fun ensureConnected(): Boolean {
+  override fun ensureConnected(): Boolean {
     if (isConnected()) return true
-    val h = lastHost
-    val p = lastPort
-    if (h != null && p != null) {
-      val st = connect(h, p)
-      if (st["connected"] == true) return true
+    synchronized(reconnectLock) {
+      if (isConnected()) return true
+      val h = lastHost
+      val p = lastPort
+      if (h != null && p != null && connect(h, p)["connected"] == true) return true
+      if (connectDiscovered()) return true
+      // Wireless debugging picks a new port every time it is switched on, so
+      // after a restart the only way back in is to look it up again.
+      val ctx = appContext ?: return false
+      if (!pairedMarker(ctx).exists() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+      if (System.currentTimeMillis() - lastLookupAt < LOOKUP_COOLDOWN_MS) return false
+      lastLookupAt = System.currentTimeMillis()
+      val startedHere = !discoveryRunning
+      if (startedHere) startDiscovery(ctx)
+      try {
+        val deadline = System.currentTimeMillis() + LOOKUP_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+          if (connectDiscovered()) return true
+          Thread.sleep(150)
+        }
+      } finally {
+        if (startedHere && !notificationPairingActive) stopDiscovery()
+      }
+      lastError = "Wireless debugging looks switched off. Turn it on in Developer options."
+      return false
     }
-    val firstConnect = connectEndpoints.values.firstOrNull()
-    val ch = firstConnect?.get("host") as? String
-    val cp = firstConnect?.get("port") as? Int
-    if (ch != null && cp != null) {
-      val st = connect(ch, cp)
-      if (st["connected"] == true) return true
+  }
+
+  private fun connectDiscovered(): Boolean {
+    for (endpoint in connectEndpoints.values) {
+      val host = endpoint["host"] as? String ?: continue
+      val port = endpoint["port"] as? Int ?: continue
+      if (connect(host, port)["connected"] == true) return true
     }
     return false
   }
@@ -247,33 +294,51 @@ object AdbShellManager {
 
   fun openShellStream(): AdbShellStream {
     if (!ensureConnected()) {
-      throw IllegalStateException("Device Shell (Wireless ADB) is not connected")
+      throw IllegalStateException("Phone access is not connected")
     }
-    val client = kadb ?: throw IllegalStateException("Device Shell (Wireless ADB) is not connected")
+    val client = kadb ?: throw IllegalStateException("Phone access is not connected")
     return client.openShell()
   }
 
-  fun execShell(command: String): Map<String, Any> {
-    val client = kadb ?: throw IllegalStateException("Device Shell (ADB) shell is not connected")
-    if (!client.connectionCheck()) {
-      throw IllegalStateException("Device Shell (ADB) connection dropped; reconnect first")
+  override fun status(): Map<String, Any?> = getStatus()
+
+  /**
+   * Runs [command] with a hard limit. `timeout` kills it on the phone, so a
+   * stray `logcat` can't run forever; the future is the backstop for a
+   * connection that died mid-command.
+   */
+  override fun exec(command: String, timeoutSec: Int): ShellResult {
+    val client = kadb ?: throw IllegalStateException("Phone access is not connected")
+    val wrapped = "timeout -k 2 $timeoutSec sh -c ${DeviceTools.quote(command)}"
+    val started = System.nanoTime()
+    val future = execPool.submit(Callable { client.shell(wrapped) })
+    val res = try {
+      future.get(timeoutSec + 10L, TimeUnit.SECONDS)
+    } catch (t: TimeoutException) {
+      future.cancel(true)
+      return ShellResult(124, "", "The device shell stopped responding")
+    } catch (t: java.util.concurrent.ExecutionException) {
+      throw t.cause ?: t
     }
-    val res = client.shell(command)
-    return mapOf(
-      "exitCode" to res.exitCode,
-      "stdout" to res.output,
-      "stderr" to res.errorOutput
-    )
+    val elapsed = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)
+    // toybox versions disagree on the exit status of a timed-out command.
+    val killed = elapsed >= timeoutSec && res.exitCode in setOf(124, 137, 143)
+    return ShellResult(if (killed) 124 else res.exitCode, res.output, res.errorOutput)
+  }
+
+  override fun push(bytes: ByteArray, remotePath: String) {
+    val client = kadb ?: throw IllegalStateException("Phone access is not connected")
+    client.push(okio.Buffer().write(bytes), remotePath, 420 /* 0644 */, System.currentTimeMillis())
   }
 
   fun pushFile(localPath: String, remotePath: String): Boolean {
-    val client = kadb ?: throw IllegalStateException("Device Shell (ADB) shell is not connected")
+    val client = kadb ?: throw IllegalStateException("Phone access is not connected")
     client.push(File(localPath), remotePath)
     return true
   }
 
   fun pullFile(remotePath: String, localPath: String): Boolean {
-    val client = kadb ?: throw IllegalStateException("Device Shell (ADB) shell is not connected")
+    val client = kadb ?: throw IllegalStateException("Phone access is not connected")
     val outFile = File(localPath)
     outFile.parentFile?.mkdirs()
     client.pull(outFile, remotePath)

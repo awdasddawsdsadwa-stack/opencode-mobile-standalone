@@ -2,10 +2,10 @@
 # Installs the built-in reverse-engineering tools bundle into /data/local/tmp.
 #
 # Run this as the uid=2000 shell (via the built-in bridge), NOT as the app:
-#   /system/bin/sh ~/shizuku.sh "$(cat install-re-tools.sh)"
+#   adbsh "$(cat install-re-tools.sh)"
 # or, after extracting it from the APK:
 #   unzip -p <base.apk> assets/re-tools-install.sh > /data/local/tmp/install-re-tools.sh
-#   /system/bin/sh ~/shizuku.sh "/data/local/tmp/install-re-tools.sh"
+#   adbsh "/data/local/tmp/install-re-tools.sh"
 #
 # The bundle (assets/re-tools.tar.gz in the APK, built by GitHub Actions) is a
 # lean Alpine ARM64 rootfs containing OpenJDK 17 (headless), JADX, apktool,
@@ -64,7 +64,7 @@ write_wrapper() {
   {
     printf '%s\n' '#!/system/bin/sh'
     printf 'export PROOT_TMP_DIR=%s/tmp TMPDIR=%s/tmp\n' "$DEST" "$DEST"
-    printf 'exec %s/rootfs/usr/bin/proot.static -0 --rootfs=%s/rootfs -b /dev -b /proc -b /sys -b %s/rootfs/etc/resolv.conf:/etc/resolv.conf -b /sdcard:/host_sdcard -b /data/local/tmp:/host_tmp /bin/sh -c %s sh %s "$@"\n' \
+    printf 'exec %s/rootfs/usr/bin/proot.static -0 --rootfs=%s/rootfs -b /dev -b /proc -b /sys -b %s/rootfs/etc/resolv.conf:/etc/resolv.conf -b /sdcard:/host_sdcard -b /data/local/tmp:/host_tmp -b /storage -b /sdcard -b /data/local/tmp -w "$PWD" /bin/sh -c %s sh %s "$@"\n' \
       "$DEST" "$DEST" "$DEST" \
       "'export PATH=/bin:/usr/bin:/sbin:/usr/sbin:/usr/local/bin:/opt/jadx/bin; exec \"\$@\"'" \
       "$name"
@@ -81,7 +81,7 @@ done
 {
   printf '%s\n' '#!/system/bin/sh'
   printf 'export PROOT_TMP_DIR=%s/tmp TMPDIR=%s/tmp\n' "$DEST" "$DEST"
-  printf 'exec %s/rootfs/usr/bin/proot.static -0 --rootfs=%s/rootfs -b /dev -b /proc -b /sys -b %s/rootfs/etc/resolv.conf:/etc/resolv.conf -b /sdcard:/host_sdcard -b /data/local/tmp:/host_tmp /bin/sh -c %s sh "$@"\n' \
+  printf 'exec %s/rootfs/usr/bin/proot.static -0 --rootfs=%s/rootfs -b /dev -b /proc -b /sys -b %s/rootfs/etc/resolv.conf:/etc/resolv.conf -b /sdcard:/host_sdcard -b /data/local/tmp:/host_tmp -b /storage -b /sdcard -b /data/local/tmp -w "$PWD" /bin/sh -c %s sh "$@"\n' \
     "$DEST" "$DEST" "$DEST" \
     "'export PATH=/bin:/usr/bin:/sbin:/usr/sbin:/usr/local/bin:/opt/jadx/bin; exec /bin/sh -c \"\$1\"'"
 } >"$DEST/bin/re-guest"
