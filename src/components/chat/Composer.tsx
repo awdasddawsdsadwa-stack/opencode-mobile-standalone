@@ -53,7 +53,11 @@ export interface ComposerSheets {
 }
 
 export function useComposerSheets(): ComposerSheets {
-  return { modelRef: useRef<BottomSheet>(null), variantRef: useRef<BottomSheet>(null) }
+  // Not inline in the object: the React Compiler would cache it and skip the
+  // hooks on the next render (see compiled-hooks.regression.test.ts).
+  const modelRef = useRef<BottomSheet>(null)
+  const variantRef = useRef<BottomSheet>(null)
+  return { modelRef, variantRef }
 }
 
 interface Props {

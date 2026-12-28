@@ -44,7 +44,7 @@ export default function EngineScreen() {
   const working = busy || booting
   const restart = () => void startServer(proxy)
 
-  const useFolder = async (folder: string) => {
+  const chooseFolder = async (folder: string) => {
     if (folder && !(await StandaloneRuntime?.hasFileAccess())) {
       Alert.alert("Allow file access first", "Android needs your permission to keep a workspace in phone storage. Allow it on the next page, then choose this again.", [
         { text: t("common.cancel"), style: "cancel" },
@@ -89,8 +89,8 @@ export default function EngineScreen() {
       </View>
 
       <Section title={t("workspace.title")} footer="Changing this restarts the engine. Your existing files stay where they are.">
-        <Row icon="lock-closed-outline" title={t("workspace.appWorkspace")} subtitle="Private to this app. Deleted if you uninstall it" selected={!workDir} onPress={() => void useFolder("")} />
-        <Row icon="folder-open-outline" title="Phone storage" subtitle="The OpenCode folder, visible to other apps and to phone access" selected={workDir === SHARED_WORKSPACE} onPress={() => void useFolder(SHARED_WORKSPACE)} />
+        <Row icon="lock-closed-outline" title={t("workspace.appWorkspace")} subtitle="Private to this app. Deleted if you uninstall it" selected={!workDir} onPress={() => void chooseFolder("")} />
+        <Row icon="folder-open-outline" title="Phone storage" subtitle="The OpenCode folder, visible to other apps and to phone access" selected={workDir === SHARED_WORKSPACE} onPress={() => void chooseFolder(SHARED_WORKSPACE)} />
       </Section>
 
       <Section title="Log">

@@ -133,7 +133,7 @@ export default function SetupScreen() {
 
         <TouchableOpacity style={styles.continueBtn} onPress={handleFinish}>
           <Text style={styles.continueBtnText}>
-            {adbStatus.connected ? "Continue" : "Skip to Sessions"}
+            {adbStatus.connected ? "Continue" : "Skip for now"}
           </Text>
         </TouchableOpacity>
       </ScrollView>
