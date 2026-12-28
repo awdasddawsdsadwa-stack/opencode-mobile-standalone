@@ -243,7 +243,7 @@ jobs:
 
       - name: Build Standalone ARM64 Release APK
         working-directory: android
-        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+        run: ./gradlew :standalone-runtime:testReleaseUnitTest assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
 
       - name: Verify the engine, adbsh and RE-tools are inside the APK
         run: |
