@@ -15,7 +15,8 @@
       "security": "Security",
       "notifications": "Notifications",
       "privacy": "Privacy",
-      "about": "About"
+      "about": "About",
+      "assistant": "Assistant"
     },
     "security": {
       "biometricOpen": {
@@ -47,10 +48,6 @@
     },
     "about": {
       "version": "Version",
-      "github": {
-        "label": "GitHub",
-        "description": "View source code"
-      },
       "docs": {
         "label": "Documentation",
         "description": "Learn how to use OpenCode"
@@ -74,6 +71,19 @@
       "privacyNotSavedMessage": "Crash reporting is off for this session, but your choice could not be saved. Please try again.",
       "notificationsDisabledTitle": "Notifications Disabled",
       "notificationsDisabledMessage": "Enable notifications for OpenCode in your device settings to receive alerts."
+    },
+    "appearance": {
+      "title": "Light or dark",
+      "system": "System",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "assistant": {
+      "engineHint": "Status, workspace folder and log",
+      "providersHint": "API keys for the models you use",
+      "phoneAccessHint": "Let the assistant use apps, logs and shared files",
+      "extensionsHint": "MCP servers and skills",
+      "serversHint": "Connect to opencode on another computer"
     }
   },
   "session": {
@@ -474,6 +484,40 @@
       "loadError": "Couldn't load subagents",
       "retry": "Retry",
       "summary": "{{count}} subagents · {{detail}}"
+    },
+    "tools": {
+      "readOne": "Read a file",
+      "readMany": "Read {{n}} files",
+      "searchOne": "Searched",
+      "searchMany": "Searched {{n}} times",
+      "editOne": "Edited a file",
+      "editMany": "Made {{n}} edits",
+      "writeOne": "Created a file",
+      "writeMany": "Created {{n}} files",
+      "runOne": "Ran a command",
+      "runMany": "Ran {{n}} commands",
+      "webOne": "Looked something up",
+      "webMany": "Looked up {{n}} pages",
+      "agentOne": "Used a subagent",
+      "agentMany": "Used {{n}} subagents",
+      "todoOne": "Updated the plan",
+      "todoMany": "Updated the plan",
+      "questionOne": "Asked a question",
+      "questionMany": "Asked {{n}} questions",
+      "skillOne": "Read a skill",
+      "skillMany": "Read {{n}} skills",
+      "deviceOne": "Used the phone",
+      "deviceMany": "Used the phone {{n}} times",
+      "otherOne": "Used a tool",
+      "otherMany": "Used {{n}} tools",
+      "failedOne": "1 failed",
+      "failedMany": "{{n}} failed"
+    },
+    "message": {
+      "copy": "Copy",
+      "copied": "Copied",
+      "selectText": "Select text",
+      "edit": "Edit"
     }
   },
   "demo": {
@@ -491,5 +535,106 @@
     "action": "Get it",
     "dismiss": "Not now",
     "upToDate": "Up to date"
+  },
+  "app": {
+    "menu": "Open menu",
+    "newChat": "New chat",
+    "files": "Files",
+    "terminal": "Terminal",
+    "settings": "Settings",
+    "servers": "Servers",
+    "providers": "AI providers",
+    "phoneAccess": "Phone access",
+    "extensions": "Tools and skills",
+    "engine": "On-device engine",
+    "thisPhone": "This phone"
+  },
+  "sidebar": {
+    "search": "Search chats",
+    "noMatches": "No chats match your search",
+    "empty": "Your chats will show up here",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "week": "Previous 7 days",
+    "month": "Previous 30 days",
+    "older": "Older"
+  },
+  "engine": {
+    "starting": "Starting…",
+    "ready": "Ready",
+    "stopped": "Stopped",
+    "failed": "Couldn't start",
+    "unavailable": "Not available on this device",
+    "connecting": "Connecting…",
+    "viewLog": "View log",
+    "start": "Start"
+  },
+  "home": {
+    "greeting": "What are we building?",
+    "noModels": "Add an AI provider to start chatting",
+    "addProvider": "Add provider",
+    "placeholder": "Ask anything, or describe a change",
+    "suggest": {
+      "page": "Make a web page",
+      "pagePrompt": "Make a simple, good-looking web page in this folder: ",
+      "explain": "Explain this project",
+      "explainPrompt": "Look through this project and explain what it does and how it is organised.",
+      "bug": "Find a bug",
+      "bugPrompt": "Help me find a bug. What happens is: ",
+      "phone": "Check my phone",
+      "phonePrompt": "Check my phone: storage left, battery, and which apps use the most space."
+    }
+  },
+  "composer": {
+    "attach": "Add",
+    "photo": "Photo library",
+    "camera": "Take photo",
+    "paste": "Paste from clipboard",
+    "send": "Send",
+    "stop": "Stop",
+    "dictate": "Dictate",
+    "agent": "Agent",
+    "model": "Model",
+    "defaultModel": "Default model",
+    "compactTitle": "Compact",
+    "compactDescription": "Summarise this chat to free up context",
+    "commandFailed": "That command didn't run"
+  },
+  "workspace": {
+    "title": "Workspace",
+    "appWorkspace": "App workspace",
+    "newProject": "New project",
+    "projectName": "Project name",
+    "create": "Create",
+    "shared": "Keep in phone storage",
+    "sharedHint": "Other apps and phone access can open it, in the OpenCode folder",
+    "allowAccess": "Allow file access",
+    "projects": "Projects on this phone",
+    "recent": "Recent folders",
+    "browse": "Browse folders",
+    "usingServer": "Working on {{name}}",
+    "usePhone": "Use this phone instead",
+    "createFailed": "Couldn't create the project",
+    "inStorage": "In phone storage"
+  },
+  "files": {
+    "empty": "This folder is empty",
+    "loadFailed": "Couldn't open this folder",
+    "readFailed": "This file can't be shown as text",
+    "askAbout": "Ask about this file",
+    "askPrompt": "In `{{path}}`: ",
+    "truncated": "Showing the first {{n}} lines",
+    "up": "Parent folder"
+  },
+  "providers": {
+    "intro": "Paste an API key to use a provider's models. Keys are saved by the engine ({{place}}) and only go to that provider.",
+    "search": "Search providers",
+    "connected": "Connected",
+    "apiKey": "API key",
+    "connect": "Connect",
+    "remove": "Remove key",
+    "needsBrowser": "Sign in from the terminal: opencode auth login",
+    "failed": "That didn't work",
+    "waiting": "Waiting for the engine…"
   }
 }

@@ -68,7 +68,7 @@ export function CodeBlock({ code, language }: Props) {
 const createStyles = (t: Theme) => StyleSheet.create({
 container: {
     backgroundColor: t.borderWeaker,
-    borderRadius: 8,
+    borderRadius: 14,
     marginVertical: 8,
     overflow: "hidden",
   },
@@ -78,7 +78,8 @@ header: {
     alignItems: "center",
     paddingHorizontal: 12,
     paddingVertical: 6,
-    backgroundColor: "#e8e8e8",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: t.borderWeak,
   },
 language: {
     fontSize: 11,
@@ -98,6 +99,6 @@ code: {
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
     fontSize: 13,
     lineHeight: 20,
-    color: "#1a1a1a",
+    color: t.textStrong,
   },
 })

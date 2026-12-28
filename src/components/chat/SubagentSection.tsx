@@ -20,23 +20,7 @@ import { deriveChildStatus, summarizeChildren, type ChildStatus } from "../../li
 import { useSessions } from "../../stores/sessions"
 import { useEvents } from "../../stores/events"
 
-// Pill colours match statusColor in ToolCallCard.tsx (completed green, error
-// red, running amber, default grey) so the section speaks the transcript's
-// existing language. Duplicated here because ToolCallCard's helper is
-// module-private and this slice does not touch that file.
-const PILL_COLORS: Record<ChildStatus, string> = {
-  done: "#089B00",
-  failed: "#CB321C",
-  running: "#C78B05",
-  idle: "#8F8F8F",
-}
-
-const WORST_DOT_COLORS: Record<string, string> = {
-  failed: "#CB321C",
-  running: "#C78B05",
-  done: "#089B00",
-  idle: "#8F8F8F",
-}
+const STATUS_TOKEN = { done: "success", failed: "error", running: "warning", idle: "textWeak" } as const satisfies Record<ChildStatus, keyof Theme>
 
 // Same relative format as formatTime in SessionInfo.tsx (duplicated because
 // that helper is module-private and this slice does not touch that file).
@@ -94,7 +78,7 @@ function SubagentRow({ child, status, error, isDark }: RowProps) {
           </Text>
         )}
       </View>
-      <View style={[s.pill, { backgroundColor: PILL_COLORS[status] }]}>
+      <View style={[s.pill, { backgroundColor: theme[STATUS_TOKEN[status]] }]}>
         <Text style={s.pillText}>{statusLabel(status, t)}</Text>
       </View>
     </View>
@@ -124,7 +108,9 @@ export function SubagentSection({ parentId, isDark }: { parentId: string; isDark
 
   if (!parentId) return null
   const summary = summarizeChildren(children, sessionStatus, sessionErrors)
-  const dotColor = summary.worst === "none" ? null : WORST_DOT_COLORS[summary.worst]
+  // Most chats have no subagents; an empty bar on every one is noise.
+  if (summary.total === 0 && !childrenError) return null
+  const dotColor = summary.worst === "none" ? null : theme[STATUS_TOKEN[summary.worst]]
   const detailParts: string[] = []
   if (summary.running > 0) detailParts.push(`${summary.running} ${t("subagents.running")}`)
   if (summary.failed > 0) detailParts.push(`${summary.failed} ${t("subagents.failed")}`)

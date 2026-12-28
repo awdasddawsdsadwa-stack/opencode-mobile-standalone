@@ -15,7 +15,8 @@
       "security": "セキュリティ",
       "notifications": "通知",
       "privacy": "プライバシー",
-      "about": "このアプリについて"
+      "about": "このアプリについて",
+      "assistant": "アシスタント"
     },
     "security": {
       "biometricOpen": {
@@ -47,10 +48,6 @@
     },
     "about": {
       "version": "バージョン",
-      "github": {
-        "label": "GitHub",
-        "description": "ソースコードを見る"
-      },
       "docs": {
         "label": "ドキュメント",
         "description": "OpenCodeの使い方を知る"
@@ -74,6 +71,19 @@
       "privacyNotSavedMessage": "このセッションではクラッシュレポートはオフですが、選択内容を保存できませんでした。もう一度お試しください。",
       "notificationsDisabledTitle": "通知がオフです",
       "notificationsDisabledMessage": "アラートを受け取るには、端末の設定でOpenCodeの通知をオンにしてください。"
+    },
+    "appearance": {
+      "title": "ライト／ダーク",
+      "system": "システム",
+      "light": "ライト",
+      "dark": "ダーク"
+    },
+    "assistant": {
+      "engineHint": "状態、作業フォルダー、ログ",
+      "providersHint": "使用するモデルのAPIキー",
+      "phoneAccessHint": "アプリ、ログ、共有ファイルの利用を許可",
+      "extensionsHint": "MCPサーバーとスキル",
+      "serversHint": "別のコンピューターのopencodeに接続"
     }
   },
   "session": {
@@ -474,6 +484,40 @@
       "loadError": "サブエージェントを読み込めませんでした",
       "retry": "再試行",
       "summary": "{{count}}個のサブエージェント · {{detail}}"
+    },
+    "tools": {
+      "readOne": "ファイルを読み取り",
+      "readMany": "{{n}}件のファイルを読み取り",
+      "searchOne": "検索",
+      "searchMany": "{{n}}回検索",
+      "editOne": "ファイルを編集",
+      "editMany": "{{n}}件の編集",
+      "writeOne": "ファイルを作成",
+      "writeMany": "{{n}}件のファイルを作成",
+      "runOne": "コマンドを実行",
+      "runMany": "{{n}}件のコマンドを実行",
+      "webOne": "Webを検索",
+      "webMany": "{{n}}件のページを参照",
+      "agentOne": "サブエージェントを使用",
+      "agentMany": "{{n}}個のサブエージェントを使用",
+      "todoOne": "計画を更新",
+      "todoMany": "計画を更新",
+      "questionOne": "質問しました",
+      "questionMany": "{{n}}件の質問",
+      "skillOne": "スキルを参照",
+      "skillMany": "{{n}}件のスキルを参照",
+      "deviceOne": "端末を操作",
+      "deviceMany": "端末を{{n}}回操作",
+      "otherOne": "ツールを使用",
+      "otherMany": "{{n}}個のツールを使用",
+      "failedOne": "1件失敗",
+      "failedMany": "{{n}}件失敗"
+    },
+    "message": {
+      "copy": "コピー",
+      "copied": "コピーしました",
+      "selectText": "テキストを選択",
+      "edit": "編集"
     }
   },
   "demo": {
@@ -491,5 +535,106 @@
     "action": "入手する",
     "dismiss": "あとで",
     "upToDate": "最新です"
+  },
+  "app": {
+    "menu": "メニューを開く",
+    "newChat": "新しいチャット",
+    "files": "ファイル",
+    "terminal": "ターミナル",
+    "settings": "設定",
+    "servers": "サーバー",
+    "providers": "AIプロバイダー",
+    "phoneAccess": "スマホへのアクセス",
+    "extensions": "ツールとスキル",
+    "engine": "端末内エンジン",
+    "thisPhone": "この端末"
+  },
+  "sidebar": {
+    "search": "チャットを検索",
+    "noMatches": "一致するチャットはありません",
+    "empty": "チャットはここに表示されます",
+    "today": "今日",
+    "yesterday": "昨日",
+    "week": "過去7日間",
+    "month": "過去30日間",
+    "older": "それ以前"
+  },
+  "engine": {
+    "starting": "起動中…",
+    "ready": "準備完了",
+    "stopped": "停止中",
+    "failed": "起動できませんでした",
+    "unavailable": "この端末では利用できません",
+    "connecting": "接続中…",
+    "viewLog": "ログを見る",
+    "start": "起動"
+  },
+  "home": {
+    "greeting": "何を作りましょう？",
+    "noModels": "チャットを始めるにはAIプロバイダーを追加してください",
+    "addProvider": "プロバイダーを追加",
+    "placeholder": "質問や変更したい内容を入力",
+    "suggest": {
+      "page": "Webページを作る",
+      "pagePrompt": "このフォルダーにシンプルで見栄えの良いWebページを作って: ",
+      "explain": "このプロジェクトを説明",
+      "explainPrompt": "このプロジェクトを調べて、何をするものか、どのような構成かを説明して。",
+      "bug": "バグを探す",
+      "bugPrompt": "バグを探すのを手伝って。起きていること: ",
+      "phone": "端末をチェック",
+      "phonePrompt": "端末をチェックして。空き容量、バッテリー、容量を多く使っているアプリを教えて。"
+    }
+  },
+  "composer": {
+    "attach": "追加",
+    "photo": "フォトライブラリ",
+    "camera": "写真を撮る",
+    "paste": "クリップボードから貼り付け",
+    "send": "送信",
+    "stop": "停止",
+    "dictate": "音声入力",
+    "agent": "エージェント",
+    "model": "モデル",
+    "defaultModel": "標準モデル",
+    "compactTitle": "要約して圧縮",
+    "compactDescription": "会話を要約してコンテキストを空ける",
+    "commandFailed": "コマンドを実行できませんでした"
+  },
+  "workspace": {
+    "title": "ワークスペース",
+    "appWorkspace": "アプリのワークスペース",
+    "newProject": "新しいプロジェクト",
+    "projectName": "プロジェクト名",
+    "create": "作成",
+    "shared": "端末のストレージに保存",
+    "sharedHint": "OpenCodeフォルダーに保存され、他のアプリからも開けます",
+    "allowAccess": "ファイルアクセスを許可",
+    "projects": "この端末のプロジェクト",
+    "recent": "最近のフォルダー",
+    "browse": "フォルダーを参照",
+    "usingServer": "{{name}} で作業中",
+    "usePhone": "この端末を使う",
+    "createFailed": "プロジェクトを作成できませんでした",
+    "inStorage": "端末のストレージ内"
+  },
+  "files": {
+    "empty": "このフォルダーは空です",
+    "loadFailed": "フォルダーを開けませんでした",
+    "readFailed": "このファイルはテキストとして表示できません",
+    "askAbout": "このファイルについて質問",
+    "askPrompt": "`{{path}}` について: ",
+    "truncated": "先頭の{{n}}行を表示中",
+    "up": "上のフォルダー"
+  },
+  "providers": {
+    "intro": "APIキーを貼り付けると、そのプロバイダーのモデルを使えます。キーは{{place}}のエンジンに保存され、他には送信されません。",
+    "search": "プロバイダーを検索",
+    "connected": "接続済み",
+    "apiKey": "APIキー",
+    "connect": "接続",
+    "remove": "キーを削除",
+    "needsBrowser": "ターミナルからサインイン: opencode auth login",
+    "failed": "うまくいきませんでした",
+    "waiting": "エンジンの起動を待っています…"
   }
 }

@@ -52,7 +52,7 @@ export interface Theme {
   }
 }
 
-export const DEFAULT_PRESET: PresetId = "porcelain"
+export const DEFAULT_PRESET: PresetId = "clay"
 
 export function isPresetId(value: unknown): value is PresetId {
   return typeof value === "string" && (PRESET_IDS as string[]).includes(value)

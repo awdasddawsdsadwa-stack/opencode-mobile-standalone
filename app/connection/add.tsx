@@ -451,7 +451,7 @@ export default function AddConnectionScreen() {
         {/* OpenCode Connect — Coming Soon */}
         <View style={[styles.connectCard, ]}>
           <View style={styles.connectCardHeader}>
-            <Ionicons name="cloud-done-outline" size={28} color="#1456F7" />
+            <Ionicons name="cloud-done-outline" size={28} color={theme.interactive} />
             <View style={styles.connectCardTitles}>
               <Text style={[styles.connectCardTitle, ]}>
                 {t("connection.add.quick.connectCardTitle")}
@@ -466,7 +466,7 @@ export default function AddConnectionScreen() {
           </Text>
           {waitlistState === "joined" ? (
             <View style={styles.waitlistSuccess} testID="waitlist-success">
-              <Ionicons name="checkmark-circle" size={20} color="#089B00" />
+              <Ionicons name="checkmark-circle" size={20} color={theme.success} />
               <Text style={[styles.waitlistSuccessText, ]}>
                 {t("connection.add.waitlist.successText")}
               </Text>
@@ -474,7 +474,7 @@ export default function AddConnectionScreen() {
           ) : waitlistState === "queued" ? (
             <View testID="waitlist-queued">
               <View style={styles.waitlistSuccess}>
-                <Ionicons name="time-outline" size={20} color="#C78B05" />
+                <Ionicons name="time-outline" size={20} color={theme.warning} />
                 <Text style={[styles.waitlistSuccessText, ]}>
                   {t("connection.add.waitlist.queuedText")}
                 </Text>

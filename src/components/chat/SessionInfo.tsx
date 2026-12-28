@@ -5,6 +5,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from "rea
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import type { Message, Session } from "../../lib/sdk"
+import { nameOf } from "../../lib/path-utils"
 import { formatSessionCost, sessionCost } from "../../lib/session-cost"
 import type { Provider } from "../../stores/catalog"
 
@@ -131,13 +132,13 @@ export function SessionInfo({
       {/* Token breakdown pills */}
       {hasTokens && (
         <View style={s.breakdown}>
-          <TokenPill label={t("chat.sessionInfo.pills.in")} value={stats.input} color="#1456F7" isDark={isDark} />
-          <TokenPill label={t("chat.sessionInfo.pills.out")} value={stats.output} color="#089B00" isDark={isDark} />
+          <TokenPill label={t("chat.sessionInfo.pills.in")} value={stats.input} color={theme.interactive} isDark={isDark} />
+          <TokenPill label={t("chat.sessionInfo.pills.out")} value={stats.output} color={theme.success} isDark={isDark} />
           {stats.reasoning > 0 && (
-            <TokenPill label={t("chat.sessionInfo.pills.think")} value={stats.reasoning} color="#C78B05" isDark={isDark} />
+            <TokenPill label={t("chat.sessionInfo.pills.think")} value={stats.reasoning} color={theme.warning} isDark={isDark} />
           )}
           {stats.cacheRead > 0 && (
-            <TokenPill label={t("chat.sessionInfo.pills.cacheRead")} value={stats.cacheRead} color="#1456F7" isDark={isDark} />
+            <TokenPill label={t("chat.sessionInfo.pills.cacheRead")} value={stats.cacheRead} color={theme.interactive} isDark={isDark} />
           )}
           {stats.cacheWrite > 0 && (
             <TokenPill
@@ -152,6 +153,9 @@ export function SessionInfo({
 
       {/* Session metadata */}
       <View style={s.meta}>
+        {session?.directory && (
+          <MetaItem icon="folder-outline" label={t("workspace.title")} value={nameOf(session.directory)} isDark={isDark} />
+        )}
         {created && (
           <MetaItem icon="time-outline" label={t("chat.sessionInfo.meta.created")} value={formatTime(created, t)} isDark={isDark} />
         )}

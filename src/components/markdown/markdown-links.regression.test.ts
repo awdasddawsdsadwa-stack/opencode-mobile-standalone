@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { getTheme } from "../../lib/theme.ts"
 import path from "node:path"
 import Module, { createRequire } from "node:module"
 import ts from "typescript"
@@ -203,7 +204,7 @@ test("bare URL in plain text yields a link node whose onPress opens the URL", as
     const { elements } = renderMarkdown(md)
     const links = findLinks(elements)
     assert.equal(links.length, 1, `${JSON.stringify(md)} must yield exactly one link node, got ${links.length}`)
-    assert.equal(flatStyle((links[0] as { props: ElementProps }).props.style).color, "#1456F7", "link keeps the interactive link style")
+    assert.equal(flatStyle((links[0] as { props: ElementProps }).props.style).color, getTheme(false).interactive, "link keeps the interactive link style")
     assert.deepEqual(await pressAndGetOpened(links[0]), [expectedUrl], "pressing the link opens the URL")
   }
 
@@ -223,7 +224,7 @@ test("backticked URL (the #284 screenshot case) yields a link node whose onPress
   assert.equal(links.length, 1, "a backticked URL must yield exactly one link node")
   const props = (links[0] as { props: ElementProps }).props
   assert.equal(props.children, "https://safescript.cc", "the link shows the URL text")
-  assert.equal(flatStyle(props.style).color, "#1456F7", "a backticked URL renders with the link style")
+  assert.equal(flatStyle(props.style).color, getTheme(false).interactive, "a backticked URL renders with the link style")
   assert.equal(flatStyle(props.style).backgroundColor, undefined, "a backticked URL must not keep the code-box background")
   assert.deepEqual(await pressAndGetOpened(links[0]), ["https://safescript.cc"], "pressing the backticked URL opens it")
 })
@@ -239,8 +240,8 @@ test("markdown link still works", async () => {
 test("non-URL codespan stays inert and code-styled", () => {
   // #292: subtle translucent fill (preset markdownCodeBg), no outline — in both themes.
   const cases: Array<[MarkdownTheme, string]> = [
-    [lightTheme, "#00000014"],
-    [darkTheme, "#FFFFFF14"],
+    [lightTheme, getTheme(false).markdownCodeBg],
+    [darkTheme, getTheme(true).markdownCodeBg],
   ]
   for (const [theme, expectedBackground] of cases) {
     const { elements } = renderMarkdown("Run `npm install` now", theme)

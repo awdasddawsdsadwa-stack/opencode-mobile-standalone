@@ -195,7 +195,7 @@ export function DirectoryBrowserSheet({
       onChange={handleSheetChange}
     >
       <View style={s.header}>
-        <Text style={[s.title, isDark && s.white]}>{t("chat.directoryBrowserSheet.title")}</Text>
+        <Text style={[s.title]}>{t("chat.directoryBrowserSheet.title")}</Text>
         <View style={s.pathRow}>
           <TouchableOpacity onPress={goUp} disabled={!canGoUp} hitSlop={8} testID="directory-up-button">
             <Ionicons
@@ -273,7 +273,7 @@ export function DirectoryBrowserSheet({
               size={20}
               color={item.ignored ? (isDark ? theme.textWeak : theme.textWeaker) : theme.textBase}
             />
-            <Text style={[s.rowLabel, isDark && s.white, item.ignored && s.rowLabelDim]} numberOfLines={1}>
+            <Text style={[s.rowLabel, item.ignored && s.rowLabelDim]} numberOfLines={1}>
               {item.name}
             </Text>
             <Ionicons name="chevron-forward" size={16} color={isDark ? theme.textWeak : theme.textWeaker} />
@@ -325,7 +325,6 @@ const createStyles = (t: Theme) => StyleSheet.create({
 sheet: { backgroundColor: t.surfaceRaised },
 header: { paddingHorizontal: 16, paddingBottom: 8, gap: 8 },
 title: { fontSize: 18, fontWeight: "700", color: t.textStrong },
-white: { color: t.buttonPrimaryText },
 pathRow: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { useConnections } from "./connections"
+import { BUILT_IN_ID, useConnections } from "./connections"
+import StandaloneRuntime from "../../modules/standalone-runtime"
 import { useStandalone } from "./standalone"
 import { classifyInfiniteError } from "../lib/infinite"
 import { useSessions, abortedSessions } from "./sessions"
@@ -434,9 +435,11 @@ export const useEvents = create<EventsState>((set, get) => ({
               // Update status text from the latest part
               const sessionID = (part as any).sessionID as string
               if (sessionID) {
-                set((state) => ({
-                  statusText: { ...state.statusText, [sessionID]: statusFromPart(part) },
-                }))
+                // Runs for every streamed token; only write when the label changes.
+                const label = statusFromPart(part)
+                if (get().statusText[sessionID] !== label) {
+                  set((state) => ({ statusText: { ...state.statusText, [sessionID]: label } }))
+                }
               }
 
               useSessions.getState().handleEvent({ type, properties: { part } } as any)
@@ -770,4 +773,15 @@ Network.addNetworkStateListener((state) => {
   const regained = wasNetworkConnected === false && isConnected
   wasNetworkConnected = isConnected
   if (regained) useEvents.getState().reconnectNow()
+})
+
+// While the phone's own engine is working, keep the CPU awake so a run
+// survives the screen turning off; let it sleep again as soon as it is idle.
+let agentBusy = false
+useEvents.subscribe((state) => {
+  const onPhone = useConnections.getState().activeConnection?.id === BUILT_IN_ID
+  const busy = onPhone && Object.values(state.sessionStatus).some((s) => s.type !== "idle")
+  if (busy === agentBusy) return
+  agentBusy = busy
+  void StandaloneRuntime?.setAgentBusy(busy).catch(() => {})
 })

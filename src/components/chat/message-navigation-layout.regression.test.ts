@@ -23,7 +23,7 @@ import {
 } from "../../lib/list-layout.ts"
 
 const source = readFileSync(new URL("../../../app/session/[id].tsx", import.meta.url), "utf8")
-const sessionsSource = readFileSync(new URL("../../../app/(tabs)/index.tsx", import.meta.url), "utf8")
+const sessionsSource = readFileSync(new URL("../shell/Sidebar.tsx", import.meta.url), "utf8")
 
 test("navigation strip is docked in-flow below the list, above StatusIndicator", () => {
   const strip = source.indexOf("[s.navStrip")
@@ -168,7 +168,7 @@ describe("#262 list wiring guards (session screen)", () => {
     )
   })
 
-  test("sessions-tab list uses the same stable keyExtractor/renderItem shape", () => {
+  test("the sidebar chat list uses the same stable keyExtractor/renderItem shape", () => {
     assert.match(sessionsSource, /keyExtractor=\{rowKeyExtractor\}/, "sessions keyExtractor must be module-level")
     assert.match(sessionsSource, /renderItem=\{renderRow\}/, "sessions renderItem must be a memoized callback")
     assert.match(sessionsSource, /const renderRow = useCallback\(/, "renderRow must be memoized")

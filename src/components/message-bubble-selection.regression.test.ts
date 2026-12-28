@@ -13,7 +13,7 @@ import path from "node:path"
 // came from the bubble being a touchable: upstream long-pressed USER bubbles
 // only (for Edit), selection support widened that to every bubble, and a slow
 // horizontal drag inside a bubble stays inside its bounds — so the touchable
-// keeps the press. Message actions are now buttons in the header row and the
+// keeps the press. Message actions are now buttons under the message and the
 // bubble itself is a plain View with no press handling at all.
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -28,42 +28,34 @@ test("the bubble has no press or long-press of its own", () => {
   assert.doesNotMatch(src, /onPress=\{onLongPress|handleMessageLongPress/, "no long-press handler left")
 })
 
-test("both roles get header buttons, adjacent and right-aligned", () => {
+test("message actions are labelled buttons under the message", () => {
   const src = read("chat/MessageBubble.tsx")
   assert.match(src, /onSelectText\?: \(messageID: string\) => void/)
   assert.match(src, /onEdit\?: \(messageID: string\) => void/)
   assert.match(src, /\{onSelectText && hasSelectableContent\(parts\) && \(/)
   assert.match(src, /\{isUser && onEdit && \(/)
-  assert.match(src, /testID=\{`message-select-text-\$\{message\.id\}`\}/)
-  assert.match(src, /testID=\{`message-edit-\$\{message\.id\}`\}/)
-  assert.match(src, /onPress=\{\(\) => onSelectText\(message\.id\)\}/)
-  assert.match(src, /onPress=\{\(\) => onEdit\(message\.id\)\}/)
 
-  // "Select text" sits immediately left of "Edit": source order inside one
-  // group, and the group (not each chip) owns the right-alignment.
-  assert.ok(
-    src.indexOf("message-select-text") < src.indexOf("message-edit"),
-    "Select text must precede Edit in the group",
-  )
-  assert.match(src, /<View style=\{s\.actions\}>/)
-  const groupStyle = src.slice(src.indexOf("actions: {"), src.indexOf("selectChip: {"))
-  assert.ok(groupStyle.includes('marginLeft: "auto"'), "the group is pushed to the right edge")
-  assert.ok(groupStyle.includes('flexDirection: "row"') && groupStyle.includes("gap: 6"), "chips sit in one row")
-  assert.ok(groupStyle.includes("flexShrink: 0"), "the chips must not be squeezed out by a long model tag")
-  const chipStyle = src.slice(src.indexOf("selectChip: {"), src.indexOf("selectChipDark:"))
-  assert.ok(!chipStyle.includes("marginLeft"), "chips stay adjacent; the group aligns them")
-
-  // A button label that is itself selectable text is how a tap turns into a
-  // selection instead of an action.
-  const chipLabels = src.split("\n").filter((line) => /<Text selectable/.test(line))
-  assert.equal(chipLabels.length, 2, "both chips render a label")
-  for (const line of chipLabels) {
-    assert.ok(line.includes("selectable={false}"), line)
-    assert.ok(line.includes("s.selectChipText"), line)
+  // Every action is an IconButton, which carries a spoken label and a full
+  // touch target, and acts on this message by id.
+  for (const [id, handler] of [
+    ["message-copy", "void copy()"],
+    ["message-select-text", "onSelectText(message.id)"],
+    ["message-edit", "onEdit(message.id)"],
+  ]) {
+    const line = src.split("\n").find((l) => l.includes(`testID={\`${id}-\${message.id}\`}`))
+    assert.ok(line, `${id} button exists`)
+    assert.ok(line.includes("<IconButton"), `${id} is an IconButton`)
+    assert.ok(line.includes(`onPress={() => ${handler}}`), `${id} calls its handler`)
+    assert.match(line, /label=\{/, `${id} has an accessible label`)
   }
-  // Controls belong in the header row: anything competing with a drag is how
-  // this bug arrived the first time.
-  assert.ok(src.indexOf("message-select-text") < src.indexOf("{/* Image attachments */}"))
+
+  // Below the content, so a drag that starts in a code block never lands on them.
+  assert.ok(src.indexOf("<ToolGroup") < src.indexOf("message-copy"))
+})
+
+test("a multi-step answer has one set of actions, under its last step", () => {
+  const src = read("chat/MessageBubble.tsx")
+  assert.match(src, /message\.finish !== "tool-calls"/)
 })
 
 test("message text is not inline-selectable on Android", () => {

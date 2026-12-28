@@ -65,7 +65,7 @@ export default function DemoScreen() {
       <Stack.Screen options={{ title: t("demo.title"), presentation: "card" }} />
       <View style={[s.container, ]} testID="demo-screen">
         <View style={[s.banner, ]} testID="demo-banner">
-          <Ionicons name="play-circle-outline" size={16} color="#1456F7" />
+          <Ionicons name="play-circle-outline" size={16} color={theme.interactive} />
           <Text style={s.bannerText}>{t("demo.banner")}</Text>
         </View>
 
@@ -80,7 +80,7 @@ export default function DemoScreen() {
           )}
 
           <View style={[s.ctaCard, ]} testID="demo-cta-card">
-            <Text style={[s.ctaTitle, isDark && s.textWhite]}>{t("demo.ctaTitle")}</Text>
+            <Text style={[s.ctaTitle]}>{t("demo.ctaTitle")}</Text>
             <Text style={[s.ctaSubtitle, ]}>{t("demo.ctaSubtitle")}</Text>
             <TouchableOpacity
               style={s.connectButton}
@@ -112,7 +112,6 @@ export default function DemoScreen() {
 
 const createStyles = (t: Theme) => StyleSheet.create({
 container: { flex: 1, backgroundColor: t.surfaceRaised },
-textWhite: { color: t.buttonPrimaryText },
 banner: {
     flexDirection: "row",
     alignItems: "center",

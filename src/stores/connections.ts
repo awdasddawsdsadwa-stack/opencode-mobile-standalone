@@ -9,6 +9,9 @@ import { AnalyticsEvent, classifyConnectionError, track, type ConnectionTestSour
 import { buildAuth } from "../lib/auth"
 import { stripTrailingSlash } from "../lib/path-utils"
 
+/** The engine on this phone. Never written to storage: the app rebuilds it on every launch. */
+export const BUILT_IN_ID = "__builtin_local__"
+
 const CONNECTIONS_KEY = "opencode_connections"
 const PASSWORDS_PREFIX = "opencode_password_"
 const RECENT_DIRS_KEY = "opencode_recent_dirs"
@@ -40,7 +43,7 @@ interface ConnectionsState {
 
   // Actions
   loadConnections: () => Promise<void>
-  connectBuiltInLocal: (port: number, password: string, directory?: string) => Promise<void>
+  connectBuiltInLocal: (port: number, password: string, directory?: string, api?: ServerApi) => Promise<void>
   addConnection: (connection: Omit<ServerConnection, "id">, password?: string) => Promise<void>
   removeConnection: (id: string) => Promise<void>
   setActiveConnection: (id: string) => Promise<void>
@@ -130,12 +133,12 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
   isLoading: true,
   error: null,
 
-  connectBuiltInLocal: async (port, password, directory) => {
+  connectBuiltInLocal: async (port, password, directory, api) => {
     const url = `http://127.0.0.1:${port}`
     const auth = { username: "opencode", password }
     const builtInConn: ServerConnection = {
-      id: "__builtin_local__",
-      name: "On-Device Engine",
+      id: BUILT_IN_ID,
+      name: "This phone",
       type: "local",
       url,
       username: "opencode",
@@ -143,15 +146,38 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       active: true,
       lastConnected: Date.now(),
     }
-    const { client, base } = buildClient(url, directory || undefined, auth)
+    const current = get()
+    // Same engine, same folder: keep the client, so open screens and the event stream carry on.
+    if (
+      current.client &&
+      current.activeConnection?.id === BUILT_IN_ID &&
+      current.activeConnection.url === url &&
+      current.activeConnection.directory === builtInConn.directory &&
+      current.clientBase?.auth?.password === password &&
+      current.clientBase?.api === api
+    ) {
+      return
+    }
+    // Switching to the phone deselects any remote server, also across restarts.
+    let connections = current.connections
+    if (connections.some((c) => c.active)) {
+      connections = connections.map((c) => ({ ...c, active: false }))
+      await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
+    }
+    const { client, base } = buildClient(url, directory || undefined, auth, api)
     set({
+      connections,
+      currentProject: null,
+      serverHome: null,
       activeConnection: builtInConn,
       client,
       clientBase: base,
       isLoading: false,
       error: null,
     })
-    get().refreshProject().catch(() => {})
+    void fetchMetadataBehind(client, () => get().client === client, (proj, home) =>
+      set({ currentProject: proj, serverHome: home }),
+    )
   },
 
   loadConnections: async () => {
@@ -162,7 +188,7 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
         SecureStore.getItemAsync(RECENT_DIRS_KEY),
       ])
       const rawConnections: ServerConnection[] = stored ? JSON.parse(stored) : []
-      const connections = rawConnections.filter((c) => c.name !== "Standalone (On-Device)" && c.id !== "__builtin_local__")
+      const connections = rawConnections.filter((c) => c.name !== "Standalone (On-Device)" && c.id !== BUILT_IN_ID)
       const recentDirectories: string[] = recentRaw ? JSON.parse(recentRaw) : []
 
       // Find active connection
@@ -360,6 +386,20 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
   },
 
   updateConnection: async (id, updates, password) => {
+    if (id === BUILT_IN_ID) {
+      // Not in `connections`, so the lookup below would come back empty.
+      const active = get().activeConnection
+      const base = get().clientBase
+      if (active?.id !== BUILT_IN_ID || !base) return
+      const next = { ...active, directory: updates.directory }
+      const built = buildClient(base.baseUrl, next.directory, base.auth, base.api)
+      set({ activeConnection: next, client: built.client, clientBase: built.base, currentProject: null })
+      void fetchMetadataBehind(built.client, () => get().client === built.client, (proj, home) =>
+        set({ currentProject: proj, serverHome: home }),
+      )
+      return
+    }
+
     const connections = get().connections.map((c) => {
       if (c.id !== id) return c
       const merged = { ...c, ...updates }

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react"
-import { Stack, router } from "expo-router"
+import { Stack, router, usePathname } from "expo-router"
 import { StatusBar } from "expo-status-bar"
-import { useColorScheme, View, ActivityIndicator, AppState } from "react-native"
+import { useColorScheme, useWindowDimensions, View, ActivityIndicator, AppState, BackHandler } from "react-native"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
+import { Drawer } from "react-native-drawer-layout"
+import { MenuButton } from "../src/components/shell/MenuButton"
+import { Sidebar } from "../src/components/shell/Sidebar"
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet"
 import { I18nextProvider, useTranslation } from "react-i18next"
 import i18n from "../src/lib/i18n/config"
@@ -23,8 +26,14 @@ import { loadTelemetryConsent, setTelemetryConsent } from "../src/lib/telemetry"
 import { initAnalytics, trackAppOpened } from "../src/lib/analytics"
 import { flushPendingSignups } from "../src/lib/waitlist-queue-storage"
 import { useTheme } from "../src/stores/theme"
+import { useUi } from "../src/stores/ui"
 
 const queryClient = new QueryClient()
+
+// Top-level screens: they show the menu button and open the sidebar on swipe.
+// Everything else is one level down and keeps Android's Back.
+const isTopLevel = (path: string) => path === "/" || path === "/files" || path === "/terminal" || path.startsWith("/session/")
+const menuButton = () => <MenuButton />
 
 function RootLayout() {
   const colorScheme = useColorScheme()
@@ -36,10 +45,12 @@ function RootLayout() {
   const standaloneLoaded = useStandalone((s) => s.loaded)
   const setupCompleted = useStandalone((s) => s.setupCompleted)
   const { loadConnections, isLoading: connectionsLoading, client } = useConnections()
+  const sidebarOpen = useUi((s) => s.sidebarOpen)
+  const setSidebarOpen = useUi((s) => s.setSidebarOpen)
+  const pathname = usePathname()
+  const { width } = useWindowDimensions()
   const sseStarted = useRef(false)
   const notifPermissionRequested = useRef(false)
-
-
 
   // Telemetry consent state: null = loading, 'unknown' = show modal, else decided
   const [consentState, setConsentState] = useState<"loading" | "unknown" | "decided">("loading")
@@ -87,6 +98,16 @@ function RootLayout() {
 
     return unsubNotifications
   }, [])
+
+  // Back closes the sidebar before it does anything else.
+  useEffect(() => {
+    if (!sidebarOpen) return
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setSidebarOpen(false)
+      return true
+    })
+    return () => sub.remove()
+  }, [sidebarOpen, setSidebarOpen])
 
   // Re-arm the biometric app-lock when the app leaves the foreground. Without
   // this, "Require Biometric to Open" is bypassable: authenticate() sets
@@ -139,9 +160,11 @@ function RootLayout() {
   // prompt, app switcher) is harmless.
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next) => {
-      if (next === "active" && sseStarted.current) {
-        useEvents.getState().reconnectNow()
-      }
+      if (next !== "active") return
+      if (sseStarted.current) useEvents.getState().reconnectNow()
+      // Android may have stopped the engine while we were away. "stopped" means the user did.
+      const { engine, ensureBuiltInServerRunning } = useStandalone.getState()
+      if (engine === "ready" || engine === "failed") void ensureBuiltInServerRunning()
     })
     return () => sub.remove()
   }, [])
@@ -203,23 +226,45 @@ function RootLayout() {
             {standaloneLoaded && !setupCompleted ? (
               <SetupScreen />
             ) : (
+            <Drawer
+              open={sidebarOpen}
+              onOpen={() => setSidebarOpen(true)}
+              onClose={() => setSidebarOpen(false)}
+              renderDrawerContent={() => <Sidebar />}
+              drawerType="slide"
+              drawerStyle={{ width: Math.min(340, width * 0.86), backgroundColor: theme.surface }}
+              overlayStyle={{ backgroundColor: isDark ? "rgba(0,0,0,0.5)" : "rgba(31,30,29,0.25)" }}
+              swipeEnabled={isTopLevel(pathname)}
+              swipeEdgeWidth={64}
+            >
             <Stack
               screenOptions={{
                 headerStyle: {
                   backgroundColor: theme.background,
                 },
+                headerShadowVisible: false,
+                headerTitleStyle: { fontSize: 17, fontWeight: "600" },
                 headerTintColor: theme.textStrong,
                 contentStyle: {
                   backgroundColor: theme.background,
                 },
               }}
             >
-              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="index" options={{ title: "", headerLeft: menuButton }} />
+              <Stack.Screen name="files" options={{ title: t("app.files"), headerLeft: menuButton, headerBackVisible: false }} />
+              <Stack.Screen name="terminal" options={{ title: t("app.terminal"), headerLeft: menuButton, headerBackVisible: false }} />
+              <Stack.Screen name="settings" options={{ title: t("app.settings") }} />
+              <Stack.Screen name="connections" options={{ title: t("app.servers") }} />
+              <Stack.Screen name="providers" options={{ title: t("app.providers") }} />
+              <Stack.Screen name="phone-access" options={{ title: t("app.phoneAccess") }} />
+              <Stack.Screen name="extensions" options={{ title: t("app.extensions") }} />
               <Stack.Screen
                 name="session/[id]"
                 options={{
                   title: t("session.titleFallback"),
                   presentation: "card",
+                  headerLeft: menuButton,
+                  headerBackVisible: false,
                 }}
               />
               <Stack.Screen
@@ -233,7 +278,7 @@ function RootLayout() {
               <Stack.Screen
                 name="standalone"
                 options={{
-                  title: "Standalone & Device Shell",
+                  title: t("app.engine"),
                   presentation: "card",
                 }}
               />
@@ -245,6 +290,7 @@ function RootLayout() {
                 }}
               />
             </Stack>
+            </Drawer>
             )}
               <StatusBar style={isDark ? "light" : "dark"} />
             </AuthGate>

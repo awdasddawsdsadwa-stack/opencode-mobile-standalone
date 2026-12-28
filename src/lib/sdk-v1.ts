@@ -16,6 +16,7 @@ import { SSEParser, SSE_DIAL_TIMEOUT_MS, SSE_LIVENESS_EVENT_TYPE } from "./sse"
 import { apiErrorFor } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
+import { fromV1Providers, type ProviderAuth } from "./provider-auth"
 
 export { ApiAuthError, isAuthError } from "./api-error"
 
@@ -137,6 +138,7 @@ export interface Part {
     status: "pending" | "running" | "completed" | "error"
     input?: unknown
     output?: unknown
+    images?: Array<{ mime: string; url: string }>
     title?: string
     error?: { message: string }
     time?: { start?: number; end?: number }
@@ -443,6 +445,11 @@ export function createV1Client(config: ClientConfig) {
         const query = new URLSearchParams({ path: params.path ?? "." })
         return request<FileEntry[]>(config, `/file?${query.toString()}`)
       },
+      read: async (path: string): Promise<string> => {
+        const body = await request<{ content?: string; encoding?: string }>(config, `/file/content?path=${encodeURIComponent(path)}`)
+        if (body?.encoding === "base64") throw new Error("Binary file")
+        return body?.content ?? ""
+      },
       // Enumerate the server's filesystem roots (mounted drives, home dir)
       // to seed the directory browser's pinned top-level entries. Resolves
       // to null on servers that don't yet expose GET /file/roots (older
@@ -504,6 +511,10 @@ export function createV1Client(config: ClientConfig) {
       },
 
       delete: (sessionID: string) => request<void>(config, `/session/${sessionID}`, { method: "DELETE" }),
+      compact: async (sessionID: string, model?: { providerID: string; modelID: string }): Promise<void> => {
+        if (!model) throw new Error("Pick a model first")
+        await request(config, `/session/${sessionID}/summarize`, { method: "POST", body: JSON.stringify(model) })
+      },
 
       update: (sessionID: string, params: { title?: string; time?: { archived?: number } }) =>
         request<Session>(config, `/session/${sessionID}`, {
@@ -699,6 +710,16 @@ export function createV1Client(config: ClientConfig) {
           default: Record<string, string>
           connected: string[]
         }>(config, "/provider"),
+      auth: async (): Promise<ProviderAuth[]> => {
+        const body = await request<{ all: Array<{ id: string; name: string }>; connected: string[] }>(config, "/provider")
+        return fromV1Providers(body.all || [], body.connected || [])
+      },
+      setKey: async (id: string, key: string): Promise<void> => {
+        await request(config, `/auth/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ type: "api", key }) })
+      },
+      removeKey: async (provider: ProviderAuth): Promise<void> => {
+        await request(config, `/auth/${encodeURIComponent(provider.id)}`, { method: "DELETE" })
+      },
     },
 
     config: {

@@ -17,6 +17,9 @@ export interface LocalServerStatus {
   proxyUrl: string | null
   url: string | null
   startedAt: number | null
+  viaDeviceShell?: boolean
+  /** Crashed, and about to be started again by the service. */
+  restarting?: boolean
   lastError: string | null
 }
 
@@ -64,6 +67,28 @@ export interface McpsAndSkillsResult {
   skills: SkillItem[]
 }
 
+export interface WorkspaceProject {
+  name: string
+  path: string
+  /** In shared storage, so other apps and the device shell can see it. */
+  shared: boolean
+  modifiedAt: number
+}
+
+export interface WorkspaceList {
+  root: string
+  sharedRoot: string
+  /** Whether the user allowed access to shared storage. */
+  fileAccess: boolean
+  projects: WorkspaceProject[]
+}
+
+export interface DevToolsStatus {
+  bundled: boolean
+  connected: boolean
+  installed: boolean
+}
+
 interface StandaloneRuntimeNative {
   getRuntimeInfo(): Promise<RuntimeInfo>
   startLocalServer(
@@ -94,6 +119,13 @@ interface StandaloneRuntimeNative {
   deleteMcpConfig(name: string): Promise<boolean>
   saveSkill(name: string, content: string): Promise<boolean>
   deleteSkill(name: string): Promise<boolean>
+  setAgentBusy(busy: boolean): Promise<void>
+  listWorkspaces(): Promise<WorkspaceList>
+  createWorkspace(name: string, shared: boolean): Promise<string>
+  hasFileAccess(): Promise<boolean>
+  requestFileAccess(): Promise<boolean>
+  getDevToolsStatus(): Promise<DevToolsStatus>
+  installDevTools(): Promise<DevToolsStatus>
   startTerminalSession(useAdb: boolean, workDir: string): Promise<string>
   sendTerminalInput(sessionId: string, data: string): Promise<boolean>
   stopTerminalSession(sessionId: string): Promise<boolean>

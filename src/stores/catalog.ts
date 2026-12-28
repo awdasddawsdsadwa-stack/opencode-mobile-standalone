@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { useConnections } from "./connections"
 import type { Agent, Command } from "../lib/sdk"
 import { chooseModelSelection } from "../lib/model-selection"
+import { useSettings } from "./settings"
 
 export interface ProviderModel {
   id: string
@@ -43,6 +44,8 @@ interface CatalogState {
   load: (directory?: string) => Promise<void>
   setAgent: (name: string) => void
   setModel: (selection: ModelSelection | null) => void
+  /** The user picked this model: remember it for new chats and later launches. */
+  chooseModel: (selection: ModelSelection) => void
   setVariant: (variant: string | null) => void
   cycleAgent: (direction?: 1 | -1) => void
 }
@@ -109,7 +112,7 @@ export const useCatalog = create<CatalogState>((set, get) => ({
 
     // Default model: keep valid existing selection; otherwise prefer connected
     // provider defaults, then first connected model; agent model is last fallback.
-    const existing = get().model
+    const existing = get().model ?? useSettings.getState().lastModel
     const defaultAgent = visible[0]
     const model = chooseModelSelection({
       providers,
@@ -146,6 +149,11 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       model: selection,
       variant: sameModel(state.model, selection) ? state.variant : null,
     })),
+
+  chooseModel: (selection) => {
+    get().setModel(selection)
+    void useSettings.getState().setLastModel(selection).catch(() => {})
+  },
 
   setVariant: (variant) => set({ variant }),
 

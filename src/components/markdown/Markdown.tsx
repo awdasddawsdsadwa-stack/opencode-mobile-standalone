@@ -56,9 +56,10 @@ export class CustomRenderer extends Renderer {
     )
   }
 
-  code(text: string, language?: string, containerStyle?: ViewStyle, _textStyle?: TextStyle) {
+  // CodeBlock draws its own box, so the library's container style is left out.
+  code(text: string, language?: string, _containerStyle?: ViewStyle, _textStyle?: TextStyle) {
     return (
-      <View key={this.getKey()} style={containerStyle}>
+      <View key={this.getKey()}>
         <CodeBlock code={text} language={language} />
       </View>
     )
@@ -141,8 +142,8 @@ const mono = Platform.OS === "ios" ? "Menlo" : "monospace"
 // requirement from #292.
 export function createMarkedTheme(t: Theme) {
   return {
-    text: { color: t.textStrong, fontSize: 15, lineHeight: 22 },
-    paragraph: { marginTop: 0, marginBottom: 8 },
+    text: { color: t.textStrong, fontSize: 16, lineHeight: 25 },
+    paragraph: { marginTop: 0, marginBottom: 12 },
     h1: { fontSize: 22, fontWeight: "700" as const, color: t.textStrong, marginBottom: 8, marginTop: 12 },
     h2: { fontSize: 19, fontWeight: "600" as const, color: t.markdownH2, marginBottom: 6, marginTop: 10 },
     h3: { fontSize: 16, fontWeight: "600" as const, color: t.textStrong, marginBottom: 4, marginTop: 8 },

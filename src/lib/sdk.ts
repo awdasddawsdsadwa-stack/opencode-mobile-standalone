@@ -15,6 +15,7 @@ import { SSEParser, SSE_DIAL_TIMEOUT_MS, SSE_LIVENESS_EVENT_TYPE } from "./sse"
 import { apiErrorFor, isAuthStatus } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
+import { fromIntegrations, type ProviderAuth, type V2Integration } from "./provider-auth"
 import { createV1Client } from "./sdk-v1"
 import { detectServerApi, type ProbeRequest, type ServerApi, type ServerIdentity } from "./api-detect"
 import {
@@ -183,6 +184,7 @@ export interface Part {
     status: "pending" | "running" | "completed" | "error"
     input?: unknown
     output?: unknown
+    images?: Array<{ mime: string; url: string }>
     title?: string
     error?: { message: string }
     time?: { start?: number; end?: number }
@@ -636,6 +638,16 @@ function createV2Client(config: ClientConfig) {
         )
         return toFileEntries(body.location, body.data || [])
       },
+      // `path` is relative to this client's directory.
+      read: async (path: string): Promise<string> => {
+        const encoded = path.split("/").map(encodeURIComponent).join("/")
+        const response = await fetchWithTimeout(`${config.baseUrl}${appendQuery(`/api/fs/read/${encoded}`, loc())}`, {
+          headers: createHeaders(config),
+        })
+        const body = await response.text()
+        if (!response.ok) throw new ApiError(response.status, body)
+        return body
+      },
       // v2 has no filesystem-roots endpoint — resolve null so the directory
       // browser falls back to manual path entry (same as pre-roots servers).
       roots: async (): Promise<FileRoot[] | null> => null,
@@ -712,6 +724,10 @@ function createV2Client(config: ClientConfig) {
       },
 
       delete: (sessionID: string) => request<void>(config, `/api/session/${sessionID}`, { method: "DELETE" }),
+      /** Summarise the conversation to free up context. */
+      compact: async (sessionID: string, _model?: { providerID: string; modelID: string }): Promise<void> => {
+        await request<void>(config, `/api/session/${sessionID}/compact`, { method: "POST", body: "{}" })
+      },
 
       // PATCH only answers 204 on v2 — re-fetch so callers get the updated
       // Session like v1 did.
@@ -922,6 +938,19 @@ function createV2Client(config: ClientConfig) {
           request<{ data: V2ModelInfo | null }>(config, appendQuery("/api/model/default", location)),
         ])
         return toProviderCatalog(providers.data || [], models.data || [], defaultModel.data ?? null)
+      },
+      auth: async (): Promise<ProviderAuth[]> => {
+        const body = await request<{ data: V2Integration[] }>(config, appendQuery("/api/integration", loc()))
+        return fromIntegrations(body.data || [])
+      },
+      setKey: (id: string, key: string) =>
+        request<void>(config, appendQuery(`/api/integration/${encodeURIComponent(id)}/connect/key`, loc()), {
+          method: "POST",
+          body: JSON.stringify({ key }),
+        }),
+      removeKey: async (provider: ProviderAuth) => {
+        if (!provider.credentialID) throw new Error("This provider is set up outside the app")
+        await request<void>(config, `/api/credential/${encodeURIComponent(provider.credentialID)}`, { method: "DELETE" })
       },
     },
 

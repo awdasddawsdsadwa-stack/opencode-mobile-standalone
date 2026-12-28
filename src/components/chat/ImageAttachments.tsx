@@ -1,7 +1,7 @@
 import { useMemo } from "react"
 import type { Theme } from "../../lib/theme"
 import { useTheme } from "../../stores/theme"
-import { View, Text, Image, TouchableOpacity, StyleSheet, ScrollView } from "react-native"
+import { View, Image, TouchableOpacity, StyleSheet, ScrollView } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 
 export interface Attachment {
@@ -15,11 +15,10 @@ export interface Attachment {
 
 interface Props {
   attachments: Attachment[]
-  isDark: boolean
   onRemove: (index: number) => void
 }
 
-export function ImageAttachments({ attachments, isDark, onRemove }: Props) {
+export function ImageAttachments({ attachments, onRemove }: Props) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
   if (attachments.length === 0) return null
@@ -30,14 +29,9 @@ export function ImageAttachments({ attachments, isDark, onRemove }: Props) {
         {attachments.map((att, idx) => (
           <View key={`${att.uri}-${idx}`} style={s.thumb}>
             <Image source={{ uri: att.uri }} style={s.image} resizeMode="cover" />
-            <TouchableOpacity style={[s.remove, ]} onPress={() => onRemove(idx)}>
-              <Ionicons name="close" size={14} color="#ffffff" />
+            <TouchableOpacity style={[s.remove, ]} onPress={() => onRemove(idx)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove image ${idx + 1}`}>
+              <Ionicons name="close" size={14} color={theme.buttonPrimaryText} />
             </TouchableOpacity>
-            {att.filename && (
-              <Text style={[s.label, ]} numberOfLines={1}>
-                {att.filename}
-              </Text>
-            )}
           </View>
         ))}
       </ScrollView>
@@ -48,17 +42,14 @@ export function ImageAttachments({ attachments, isDark, onRemove }: Props) {
 const createStyles = (t: Theme) => StyleSheet.create({
 container: {
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: t.borderWeak,
-    backgroundColor: t.surfaceRaised,
+    paddingTop: 10,
   },
-scroll: { gap: 8 },
+scroll: { gap: 12, paddingTop: 6, paddingRight: 8 },
 thumb: { position: "relative" },
 image: {
     width: 72,
     height: 72,
-    borderRadius: 8,
+    borderRadius: 14,
     backgroundColor: t.borderWeaker,
   },
 remove: {
@@ -73,12 +64,5 @@ remove: {
     alignItems: "center",
     borderWidth: 2,
     borderColor: t.surfaceRaised,
-  },
-label: {
-    fontSize: 10,
-    color: t.textBase,
-    marginTop: 2,
-    maxWidth: 72,
-    textAlign: "center",
   },
 })

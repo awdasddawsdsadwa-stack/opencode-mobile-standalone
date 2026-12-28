@@ -22,12 +22,11 @@ interface Provider {
 interface Props {
   providers: Provider[]
   selected: { providerID: string; modelID: string } | null
-  isDark: boolean
   onSelect: (providerID: string, modelID: string) => void
   sheetRef: React.RefObject<BottomSheet | null>
 }
 
-export function ModelPicker({ providers, selected, isDark, onSelect, sheetRef }: Props) {
+export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
   const { t } = useTranslation()
@@ -87,7 +86,7 @@ export function ModelPicker({ providers, selected, isDark, onSelect, sheetRef }:
     <BottomSheet
       ref={sheetRef}
       index={-1}
-      snapPoints={["50%", "80%"]}
+      snapPoints={["60%", "90%"]}
       // See DirectoryBrowserSheet.tsx for why this is required alongside
       // static snapPoints (issue #104): without it the sheet can never open.
       enableDynamicSizing={false}
@@ -96,7 +95,7 @@ export function ModelPicker({ providers, selected, isDark, onSelect, sheetRef }:
       keyboardBlurBehavior="restore"
       android_keyboardInputMode="adjustResize"
       backgroundStyle={s.sheet}
-      handleIndicatorStyle={{ backgroundColor: isDark ? theme.textWeak : theme.textWeaker }}
+      handleIndicatorStyle={{ backgroundColor: theme.textWeaker }}
       backdropComponent={(props) => (
         <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} opacity={0.5} />
       )}
@@ -105,7 +104,7 @@ export function ModelPicker({ providers, selected, isDark, onSelect, sheetRef }:
       }}
     >
       <View style={s.header}>
-        <Text style={[s.title, isDark && s.textWhite]}>{t("chat.modelPicker.title")}</Text>
+        <Text style={[s.title]}>{t("chat.modelPicker.title")}</Text>
         <BottomSheetTextInput
           style={[s.search, ]}
           placeholder={t("chat.modelPicker.searchPlaceholder")}
@@ -133,12 +132,11 @@ export function ModelPicker({ providers, selected, isDark, onSelect, sheetRef }:
               testID={`model-option-${item.providerID}-${item.modelID}`}
             >
               <View style={s.rowText}>
-                <Text style={[s.rowName, isDark && s.textWhite]} numberOfLines={1}>
+                <Text style={[s.rowName]} numberOfLines={1}>
                   {item.modelName || item.modelID}
                 </Text>
-                <Text style={[s.rowProvider, ]}>{item.providerName || item.providerID}</Text>
               </View>
-              {active && <Ionicons name="checkmark-circle" size={20} color="#1456F7" />}
+              {active && <Ionicons name="checkmark-circle" size={20} color={theme.interactive} />}
             </TouchableOpacity>
           )
         }}
@@ -150,38 +148,34 @@ export function ModelPicker({ providers, selected, isDark, onSelect, sheetRef }:
 }
 
 const createStyles = (t: Theme) => StyleSheet.create({
-sheet: { backgroundColor: t.surfaceRaised },
+sheet: { backgroundColor: t.surfaceRaised, borderRadius: 26 },
 header: { paddingHorizontal: 16, paddingBottom: 12, gap: 10 },
 title: { fontSize: 18, fontWeight: "700", color: t.textStrong },
-textWhite: { color: t.buttonPrimaryText },
 search: {
     backgroundColor: t.borderWeaker,
-    borderRadius: 10,
-    paddingHorizontal: 14,
+    borderRadius: 22,
+    paddingHorizontal: 20,
     paddingVertical: 10,
     fontSize: 15,
     color: t.textStrong,
   },
 content: { paddingBottom: 40 },
 sectionHeader: {
-    backgroundColor: t.borderWeaker,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    backgroundColor: t.surfaceRaised,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 6,
   },
 sectionTitle: {
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 13,
+    fontWeight: "600",
     color: t.textWeak,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
   },
 row: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
     paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: t.borderWeak,
   },
 rowSelected: { backgroundColor: t.surfaceInteractiveWeak },
 rowText: { flex: 1 },

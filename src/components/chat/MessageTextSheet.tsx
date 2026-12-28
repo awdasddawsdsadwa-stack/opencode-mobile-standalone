@@ -37,7 +37,7 @@ export function MessageTextSheet({ visible, text, onClose }: Props) {
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[s.container, ]}>
         <View style={[s.header, ]}>
-          <Text style={[s.title, isDark && s.textWhite]}>{t("session.actions.selectText")}</Text>
+          <Text style={[s.title]}>{t("session.actions.selectText")}</Text>
           <TouchableOpacity onPress={copyAll} style={[s.copyBtn, ]} testID="text-sheet-copy">
             <Text style={[s.copyText, ]}>{copied ? t("session.actions.copied") : t("session.actions.copyAll")}</Text>
           </TouchableOpacity>
@@ -46,7 +46,7 @@ export function MessageTextSheet({ visible, text, onClose }: Props) {
           </TouchableOpacity>
         </View>
         <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator>
-          <Text style={[s.body, isDark && s.textWhite]} selectable>
+          <Text style={[s.body]} selectable>
             {text}
           </Text>
         </ScrollView>
@@ -68,7 +68,6 @@ header: {
     borderBottomColor: t.borderWeak,
   },
 title: { flex: 1, fontSize: 16, fontWeight: "600", color: t.textStrong },
-textWhite: { color: t.buttonPrimaryText },
 copyBtn: { paddingHorizontal: 10, paddingVertical: 6, backgroundColor: t.surfaceInteractiveWeak, borderRadius: 8 },
 copyText: { color: t.interactive, fontSize: 13, fontWeight: "600" },
 closeBtn: { paddingHorizontal: 10, paddingVertical: 6 },

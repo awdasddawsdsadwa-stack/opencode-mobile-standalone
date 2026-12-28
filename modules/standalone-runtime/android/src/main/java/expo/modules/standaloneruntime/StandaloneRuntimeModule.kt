@@ -44,6 +44,7 @@ class StandaloneRuntimeModule : Module() {
         putExtra(OpenCodeServerService.EXTRA_USE_ADB, useAdbShell)
         putExtra(OpenCodeServerService.EXTRA_SERVER_PASSWORD, serverPassword)
       }
+      OpenCodeServerService.clearError()
       try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           context.startForegroundService(intent)

@@ -113,9 +113,9 @@ export class ErrorBoundary extends React.Component<Props, State> {
 }
 
 const createStyles = (t: Theme) => StyleSheet.create({
-root: { flex: 1, backgroundColor: t.buttonPrimary },
+root: { flex: 1, backgroundColor: t.background },
 content: { padding: 24, paddingTop: 80 },
-title: { color: t.buttonPrimaryText, fontSize: 24, fontWeight: "700", marginBottom: 8 },
+title: { color: t.textStrong, fontSize: 24, fontWeight: "700", marginBottom: 8 },
 subtitle: { color: t.textBase, fontSize: 15, lineHeight: 21, marginBottom: 24 },
 card: { backgroundColor: t.surfaceRaised, borderRadius: 12, padding: 16, marginBottom: 12 },
 cardLabel: { color: t.textWeak, fontSize: 12, fontWeight: "600", textTransform: "uppercase", marginBottom: 6 },
@@ -123,7 +123,7 @@ cardBody: { color: t.textStrong, fontSize: 15 },
 code: { color: t.textBase, fontSize: 12, fontFamily: "Courier" },
 actions: { marginTop: 16, flexDirection: "row", gap: 12 },
 button: { flex: 1, paddingVertical: 14, borderRadius: 10, alignItems: "center" },
-buttonPrimary: { backgroundColor: t.interactive },
+buttonPrimary: { backgroundColor: t.buttonPrimary },
 buttonSecondary: { backgroundColor: t.surfaceRaised },
 buttonPrimaryText: { color: t.buttonPrimaryText, fontSize: 16, fontWeight: "600" },
 buttonSecondaryText: { color: t.textStrong, fontSize: 16, fontWeight: "600" },

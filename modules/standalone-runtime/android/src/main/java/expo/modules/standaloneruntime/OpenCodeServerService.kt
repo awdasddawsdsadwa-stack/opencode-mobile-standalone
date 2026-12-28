@@ -53,6 +53,7 @@ class OpenCodeServerService : Service() {
     @Volatile private var startedAt: Long? = null
     @Volatile private var lastError: String? = null
     @Volatile private var runningViaAdb = false
+    @Volatile private var restarting = false
     private var wakeLock: PowerManager.WakeLock? = null
     // The service instance that launched the current server; see onDestroy.
     @Volatile private var owner: OpenCodeServerService? = null
@@ -102,8 +103,14 @@ class OpenCodeServerService : Service() {
         "url" to if (alive) "http://127.0.0.1:$currentPort" else null,
         "startedAt" to if (alive) startedAt else null,
         "viaDeviceShell" to runningViaAdb,
+        "restarting" to restarting,
         "lastError" to lastError,
       )
+    }
+
+    /** A new start is on its way, so the last failure no longer describes it. */
+    fun clearError() {
+      lastError = null
     }
 
     fun stopServer(context: Context) {
@@ -346,7 +353,9 @@ class OpenCodeServerService : Service() {
       }
       restarts.addLast(now)
     }
+    restarting = true
     Thread.sleep(1000L shl (restarts.size - 1).coerceAtMost(4))
+    restarting = false
     if (!destroyed && process === proc) {
       appendLog("[local] Restarting (${restarts.size}/$MAX_RESTARTS)")
       start(launch)

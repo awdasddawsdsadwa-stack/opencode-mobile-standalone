@@ -15,7 +15,8 @@
       "security": "安全",
       "notifications": "通知",
       "privacy": "隐私",
-      "about": "关于"
+      "about": "关于",
+      "assistant": "助手"
     },
     "security": {
       "biometricOpen": {
@@ -47,10 +48,6 @@
     },
     "about": {
       "version": "版本",
-      "github": {
-        "label": "GitHub",
-        "description": "查看源代码"
-      },
       "docs": {
         "label": "文档",
         "description": "了解如何使用 OpenCode"
@@ -74,6 +71,19 @@
       "privacyNotSavedMessage": "本次会话已关闭崩溃报告，但您的选择未能保存。请重试。",
       "notificationsDisabledTitle": "通知已关闭",
       "notificationsDisabledMessage": "请在设备设置中为 OpenCode 启用通知以接收提醒。"
+    },
+    "appearance": {
+      "title": "浅色或深色",
+      "system": "跟随系统",
+      "light": "浅色",
+      "dark": "深色"
+    },
+    "assistant": {
+      "engineHint": "状态、工作目录和日志",
+      "providersHint": "所用模型的 API 密钥",
+      "phoneAccessHint": "允许助手使用应用、日志和共享文件",
+      "extensionsHint": "MCP 服务器和技能",
+      "serversHint": "连接到其他电脑上的 opencode"
     }
   },
   "session": {
@@ -474,6 +484,40 @@
       "loadError": "无法加载子代理",
       "retry": "重试",
       "summary": "{{count}} 个子代理 · {{detail}}"
+    },
+    "tools": {
+      "readOne": "读取了文件",
+      "readMany": "读取了 {{n}} 个文件",
+      "searchOne": "进行了搜索",
+      "searchMany": "搜索了 {{n}} 次",
+      "editOne": "编辑了文件",
+      "editMany": "进行了 {{n}} 处编辑",
+      "writeOne": "创建了文件",
+      "writeMany": "创建了 {{n}} 个文件",
+      "runOne": "运行了命令",
+      "runMany": "运行了 {{n}} 条命令",
+      "webOne": "查阅了网页",
+      "webMany": "查阅了 {{n}} 个网页",
+      "agentOne": "使用了子智能体",
+      "agentMany": "使用了 {{n}} 个子智能体",
+      "todoOne": "更新了计划",
+      "todoMany": "更新了计划",
+      "questionOne": "提出了问题",
+      "questionMany": "提出了 {{n}} 个问题",
+      "skillOne": "读取了技能",
+      "skillMany": "读取了 {{n}} 个技能",
+      "deviceOne": "操作了手机",
+      "deviceMany": "操作了手机 {{n}} 次",
+      "otherOne": "使用了工具",
+      "otherMany": "使用了 {{n}} 个工具",
+      "failedOne": "1 个失败",
+      "failedMany": "{{n}} 个失败"
+    },
+    "message": {
+      "copy": "复制",
+      "copied": "已复制",
+      "selectText": "选择文本",
+      "edit": "编辑"
     }
   },
   "demo": {
@@ -491,5 +535,106 @@
     "action": "去获取",
     "dismiss": "暂不",
     "upToDate": "已是最新"
+  },
+  "app": {
+    "menu": "打开菜单",
+    "newChat": "新对话",
+    "files": "文件",
+    "terminal": "终端",
+    "settings": "设置",
+    "servers": "服务器",
+    "providers": "AI 提供商",
+    "phoneAccess": "手机访问",
+    "extensions": "工具与技能",
+    "engine": "本机引擎",
+    "thisPhone": "本机"
+  },
+  "sidebar": {
+    "search": "搜索对话",
+    "noMatches": "没有匹配的对话",
+    "empty": "你的对话会显示在这里",
+    "today": "今天",
+    "yesterday": "昨天",
+    "week": "过去 7 天",
+    "month": "过去 30 天",
+    "older": "更早"
+  },
+  "engine": {
+    "starting": "正在启动…",
+    "ready": "就绪",
+    "stopped": "已停止",
+    "failed": "无法启动",
+    "unavailable": "此设备不可用",
+    "connecting": "正在连接…",
+    "viewLog": "查看日志",
+    "start": "启动"
+  },
+  "home": {
+    "greeting": "我们来做点什么？",
+    "noModels": "添加 AI 提供商即可开始对话",
+    "addProvider": "添加提供商",
+    "placeholder": "提问，或描述你想要的修改",
+    "suggest": {
+      "page": "制作网页",
+      "pagePrompt": "在此文件夹中制作一个简洁美观的网页：",
+      "explain": "解释这个项目",
+      "explainPrompt": "浏览这个项目，说明它的用途和结构。",
+      "bug": "查找问题",
+      "bugPrompt": "帮我找一个 bug。现象是：",
+      "phone": "检查我的手机",
+      "phonePrompt": "检查我的手机：剩余存储、电量，以及占用空间最多的应用。"
+    }
+  },
+  "composer": {
+    "attach": "添加",
+    "photo": "照片图库",
+    "camera": "拍照",
+    "paste": "从剪贴板粘贴",
+    "send": "发送",
+    "stop": "停止",
+    "dictate": "语音输入",
+    "agent": "智能体",
+    "model": "模型",
+    "defaultModel": "默认模型",
+    "compactTitle": "压缩",
+    "compactDescription": "总结对话以释放上下文",
+    "commandFailed": "命令未能执行"
+  },
+  "workspace": {
+    "title": "工作区",
+    "appWorkspace": "应用工作区",
+    "newProject": "新建项目",
+    "projectName": "项目名称",
+    "create": "创建",
+    "shared": "保存到手机存储",
+    "sharedHint": "其他应用也能打开，位于 OpenCode 文件夹",
+    "allowAccess": "允许访问文件",
+    "projects": "本机上的项目",
+    "recent": "最近的文件夹",
+    "browse": "浏览文件夹",
+    "usingServer": "正在使用 {{name}}",
+    "usePhone": "改用本机",
+    "createFailed": "无法创建项目",
+    "inStorage": "位于手机存储"
+  },
+  "files": {
+    "empty": "此文件夹为空",
+    "loadFailed": "无法打开此文件夹",
+    "readFailed": "此文件无法以文本显示",
+    "askAbout": "询问此文件",
+    "askPrompt": "关于 `{{path}}`：",
+    "truncated": "仅显示前 {{n}} 行",
+    "up": "上级文件夹"
+  },
+  "providers": {
+    "intro": "粘贴 API 密钥即可使用该提供商的模型。密钥保存在{{place}}的引擎中，不会发送到其他地方。",
+    "search": "搜索提供商",
+    "connected": "已连接",
+    "apiKey": "API 密钥",
+    "connect": "连接",
+    "remove": "移除密钥",
+    "needsBrowser": "请在终端登录：opencode auth login",
+    "failed": "操作失败",
+    "waiting": "正在等待引擎…"
   }
 }

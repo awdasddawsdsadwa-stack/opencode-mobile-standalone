@@ -269,8 +269,16 @@ function userParts(messageID: string, msg: { text?: string; files?: V2FileAttach
 
 function toolOutput(content: V2ToolContent[] | undefined): string | undefined {
   if (!content || content.length === 0) return undefined
-  const texts = content.map((c) => (c.type === "text" ? c.text : c.uri ? `[${c.name || c.uri}]` : "")).filter(Boolean)
+  const texts = content.map((c) => (c.type === "text" ? c.text : c.uri && !c.mime?.startsWith("image/") ? `[${c.name || c.uri}]` : "")).filter(Boolean)
   return texts.length > 0 ? texts.join("\n") : undefined
+}
+
+/** Images a tool returned, e.g. a phone screenshot. */
+function toolImages(content: V2ToolContent[] | undefined): Array<{ mime: string; url: string }> | undefined {
+  const images = (content || []).flatMap((c) =>
+    c.type === "file" && c.uri && c.mime?.startsWith("image/") ? [{ mime: c.mime, url: c.uri }] : [],
+  )
+  return images.length > 0 ? images : undefined
 }
 
 function mapToolState(state: V2ToolState | undefined): Part["state"] {
@@ -280,7 +288,7 @@ function mapToolState(state: V2ToolState | undefined): Part["state"] {
     return { status: "running", input: state.input, title }
   }
   if (state.status === "completed") {
-    return { status: "completed", input: state.input, output: toolOutput(state.content), title }
+    return { status: "completed", input: state.input, output: toolOutput(state.content), images: toolImages(state.content), title }
   }
   return {
     status: "error",
@@ -293,15 +301,18 @@ function mapToolState(state: V2ToolState | undefined): Part["state"] {
 
 function assistantParts(messageID: string, content: V2AssistantContentPart[] | undefined): Part[] {
   const parts: Part[] = []
+  // Ids match what V2EventTranslator gives the same part live. Otherwise a chat
+  // opened mid-answer shows the text twice: once saved, once streamed.
+  const ordinals = { text: 0, reasoning: 0 }
   for (let i = 0; i < (content || []).length; i++) {
     const c = content![i]
     if (c.type === "text" || c.type === "reasoning") {
-      parts.push({ id: `${messageID}-${c.type}-${i}`, messageID, type: c.type, text: c.text ?? "" })
+      parts.push({ id: `${c.type}-${messageID}|${ordinals[c.type]++}`, messageID, type: c.type, text: c.text ?? "" })
       continue
     }
     if (c.type === "tool") {
       parts.push({
-        id: `${messageID}-tool-${c.id || i}`,
+        id: `tool-${c.id || `${messageID}-${i}`}`,
         messageID,
         type: "tool",
         tool: c.name,
@@ -783,7 +794,7 @@ export class V2EventTranslator {
 
         let state: Part["state"]
         if (raw.type === "session.tool.success") {
-          state = { status: "completed", input: parsedToolInput(buf), output: toolOutput(d.content), title: typeof d.metadata?.title === "string" ? d.metadata.title : undefined, time: { start: buf.start, end: raw.created } }
+          state = { status: "completed", input: parsedToolInput(buf), output: toolOutput(d.content), images: toolImages(d.content), title: typeof d.metadata?.title === "string" ? d.metadata.title : undefined, time: { start: buf.start, end: raw.created } }
         } else if (raw.type === "session.tool.failed") {
           state = { status: "error", input: parsedToolInput(buf), output: toolOutput(d.content), error: { message: structuredErrorMessage(d.error) }, time: { start: buf.start, end: raw.created } }
         } else {

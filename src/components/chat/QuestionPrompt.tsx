@@ -88,11 +88,11 @@ export function QuestionPrompt({ request, isDark, onReply, onReject }: Props) {
   return (
     <View style={[s.card, ]}>
       <View style={s.header}>
-        <Ionicons name="chatbubble-ellipses-outline" size={18} color="#1456F7" />
-        <Text style={[s.title, isDark && s.textWhite]}>{q.header || t("chat.questionPrompt.headerFallback")}</Text>
+        <Ionicons name="chatbubble-ellipses-outline" size={18} color={theme.interactive} />
+        <Text style={[s.title]}>{q.header || t("chat.questionPrompt.headerFallback")}</Text>
       </View>
       <ScrollView {...QUESTION_BODY_SCROLL_PROPS} style={s.body} contentContainerStyle={s.options} testID="question-options-scroll">
-        <Text style={[s.question, isDark && s.textWhite]}>{q.question}</Text>
+        <Text style={[s.question]}>{q.question}</Text>
         {q.options.map((opt) => {
           const selected = (answers[current] || []).includes(opt.label)
           return (
@@ -106,7 +106,7 @@ export function QuestionPrompt({ request, isDark, onReply, onReject }: Props) {
               ]}
               onPress={() => toggleOption(opt.label)}
             >
-              <Text style={[s.optionLabel, isDark && s.textWhite, selected && s.optionLabelSelected]}>{opt.label}</Text>
+              <Text style={[s.optionLabel, selected && s.optionLabelSelected]}>{opt.label}</Text>
               {opt.description ? <Text style={[s.optionDesc, ]}>{opt.description}</Text> : null}
             </TouchableOpacity>
           )
@@ -125,12 +125,12 @@ export function QuestionPrompt({ request, isDark, onReply, onReject }: Props) {
                 autoFocus
               />
               <TouchableOpacity onPress={submitCustom} style={s.customSubmit}>
-                <Ionicons name="send" size={18} color="#1456F7" />
+                <Ionicons name="send" size={18} color={theme.interactive} />
               </TouchableOpacity>
             </View>
           ) : (
             <TouchableOpacity style={[s.option, ]} onPress={() => setShowCustom(true)}>
-              <Text style={[s.optionLabel, { color: "#1456F7" }]}>{t("chat.questionPrompt.customAnswerLabel")}</Text>
+              <Text style={[s.optionLabel, { color: theme.interactive }]}>{t("chat.questionPrompt.customAnswerLabel")}</Text>
             </TouchableOpacity>
           ))}
       </ScrollView>
@@ -163,23 +163,23 @@ export function QuestionPrompt({ request, isDark, onReply, onReject }: Props) {
 const createStyles = (t: Theme) => StyleSheet.create({
 card: {
     flexShrink: 1,
-    margin: 12,
+    marginHorizontal: 12,
+    marginBottom: 8,
     padding: 16,
-    backgroundColor: t.surfaceInteractiveWeak,
-    borderRadius: 12,
+    backgroundColor: t.surfaceRaised,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: t.surfaceInteractiveWeak,
+    borderColor: t.borderWeak,
   },
 header: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
-title: { fontSize: 15, fontWeight: "600", color: t.interactive },
-textWhite: { color: t.buttonPrimaryText },
+title: { fontSize: 16, fontWeight: "600", color: t.textStrong },
 body: { flexShrink: 1 },
 question: { fontSize: 14, lineHeight: 20, color: t.textStrong },
 options: { gap: 8, paddingBottom: 1 },
 option: {
     padding: 12,
-    borderRadius: 8,
-    backgroundColor: t.surfaceRaised,
+    borderRadius: 14,
+    backgroundColor: t.background,
     borderWidth: 1,
     borderColor: t.borderWeak,
   },
@@ -202,6 +202,6 @@ customInput: {
 customSubmit: { justifyContent: "center", alignItems: "center", padding: 8 },
 footer: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 12 },
 dismiss: { fontSize: 14, color: t.textWeak },
-submitBtn: { backgroundColor: t.interactive, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 },
+submitBtn: { backgroundColor: t.interactive, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 14 },
 submitText: { color: t.buttonPrimaryText, fontWeight: "600", fontSize: 14 },
 })

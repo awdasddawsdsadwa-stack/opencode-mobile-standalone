@@ -5,7 +5,6 @@ import {
   View,
   Text,
   FlatList,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   useColorScheme,
@@ -25,19 +24,17 @@ import { useLocalSearchParams, Stack, useRouter, useFocusEffect, useNavigation }
 import { Ionicons } from "@expo/vector-icons"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTranslation } from "react-i18next"
-import * as ImagePicker from "expo-image-picker"
-import * as ImageManipulator from "expo-image-manipulator"
 import * as Clipboard from "expo-clipboard"
-import type BottomSheet from "@gorhom/bottom-sheet"
 import {
   MessageBubble,
   PermissionPrompt,
   QuestionPrompt,
   StatusIndicator,
-  SlashPopover,
-  ModelPicker,
-  VariantPicker,
-  ImageAttachments,
+  BUILTIN_COMMANDS,
+  Composer,
+  ComposerPickers,
+  useComposerSheets,
+  useKeyboardInset,
   SessionInfo,
   MessageTextSheet,
   SubagentSection,
@@ -49,7 +46,6 @@ import { useEvents, refreshPending } from "../../src/stores/events"
 import { useConnections } from "../../src/stores/connections"
 import { useAuth } from "../../src/stores/auth"
 import { useCatalog } from "../../src/stores/catalog"
-import { useSpeech } from "../../src/lib/speech"
 import { messagePartsToSelectableText } from "../../src/lib/message-text"
 import { isAtBottom, shouldAutoScroll, shouldShowScrollButton, transcriptSignature } from "../../src/lib/auto-scroll"
 import { MessageNavigation } from "../../src/lib/message-navigation"
@@ -63,44 +59,8 @@ import {
   type MessageRow,
 } from "../../src/lib/list-layout"
 import type { Message, Part } from "../../src/lib/sdk"
-import {
-  jsKeyboardPaddingApplies,
-  keyboardPadding,
-  keyboardVerticalOffset,
-} from "../../src/lib/keyboard-offset"
-import { composerMaxHeight } from "../../src/lib/session-layout"
+import { keyboardVerticalOffset } from "../../src/lib/keyboard-offset"
 import { sessionCostText } from "../../src/lib/session-cost"
-
-// --- Builtin slash commands ---
-const BUILTIN_COMMANDS: SlashCommand[] = [
-  {
-    trigger: "new",
-    title: "New Session",
-    description: "Start a new session",
-    icon: "add-circle-outline",
-    type: "builtin",
-  },
-  {
-    trigger: "model",
-    title: "Switch Model",
-    description: "Choose a different model",
-    icon: "hardware-chip-outline",
-    type: "builtin",
-  },
-  {
-    trigger: "agent",
-    title: "Switch Agent",
-    description: "Cycle to next agent",
-    icon: "person-outline",
-    type: "builtin",
-  },
-]
-
-function getShortDir(dir?: string): string | null {
-  if (!dir) return null
-  const parts = dir.split("/").filter(Boolean)
-  return parts[parts.length - 1] || null
-}
 
 type Row = MessageRow<Message, Part[]>
 
@@ -136,40 +96,12 @@ export default function SessionScreen() {
   const { t } = useTranslation()
 
   const flatListRef = useRef<FlatList<Row>>(null)
-  const modelSheetRef = useRef<BottomSheet>(null)
-  const variantSheetRef = useRef<BottomSheet>(null)
+  const sheets = useComposerSheets()
   const [input, setInput] = useState("")
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [showInfo, setShowInfo] = useState(false)
-  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions()
-  const [keyboardHeight, setKeyboardHeight] = useState(() => Keyboard.metrics()?.height ?? 0)
-  const [keyboardY, setKeyboardY] = useState<number | null>(null)
-
-  useEffect(() => {
-    if (Platform.OS !== "android") return
-    const show = Keyboard.addListener("keyboardDidShow", (event) => {
-      setKeyboardHeight(event.endCoordinates.height)
-      setKeyboardY(event.endCoordinates.screenY)
-    })
-    const hide = Keyboard.addListener("keyboardDidHide", () => {
-      setKeyboardHeight(0)
-      setKeyboardY(null)
-    })
-    // Close the render-to-effect race: listeners are attached first, then the
-    // current native metrics become the source of truth.
-    setKeyboardHeight(Keyboard.metrics()?.height ?? 0)
-    return () => {
-      show.remove()
-      hide.remove()
-    }
-  }, [])
-
-  const inputMaxHeight = composerMaxHeight(Platform.OS, windowHeight, keyboardY, insets.top, fontScale)
-  // Exactly one layer applies the IME height: JS padding below API 35, the
-  // native IME-insets listener in MainActivity on API 35+.
-  const jsKeyboardPadding = jsKeyboardPaddingApplies(Platform.OS, Platform.Version)
-    ? keyboardPadding(Platform.OS, keyboardHeight)
-    : 0
+  const { width: windowWidth } = useWindowDimensions()
+  const { maxInputHeight, keyboardPadding, bottomPadding } = useKeyboardInset()
   // Raw text of the message opened in the full-screen selection sheet
   const [textSheet, setTextSheet] = useState<string | null>(null)
 
@@ -195,6 +127,9 @@ export default function SessionScreen() {
   // Derive sending state for this specific session
   const isSending = useSessions((s) => !!(currentSession && s.sending[currentSession.id]))
 
+  // The run can also have been started elsewhere, or before this screen opened.
+  const isBusy = useEvents((s) => !!currentSession && (s.sessionStatus[currentSession.id]?.type ?? "idle") !== "idle")
+
   const authenticateForMessage = useAuth((s) => s.authenticateForMessage)
   const client = useConnections((s) => s.client)
   const clientForDirectory = useConnections((s) => s.clientForDirectory)
@@ -206,25 +141,20 @@ export default function SessionScreen() {
   )
 
   // Catalog (selector-narrowed, #262 round 2 — see sessions note above)
-  const catalogAgents = useCatalog((s) => s.agents)
   const catalogCommands = useCatalog((s) => s.commands)
   const catalogProviders = useCatalog((s) => s.providers)
-  const agents = Array.isArray(catalogAgents) ? catalogAgents : []
   const serverCommands = Array.isArray(catalogCommands) ? catalogCommands : []
   const providers = Array.isArray(catalogProviders) ? catalogProviders : []
   const agent = useCatalog((s) => s.agent) || ""
   const model = useCatalog((s) => s.model)
   const setModel = useCatalog((s) => s.setModel)
   const variant = useCatalog((s) => s.variant)
-  const setVariant = useCatalog((s) => s.setVariant)
-  const cycleAgent = useCatalog((s) => s.cycleAgent)
 
   // Permission & question state
   const sessionID = currentSession?.id
   const permissions = useEvents((s) => (sessionID ? s.permissions[sessionID] : undefined)) || []
   const questions = useEvents((s) => (sessionID ? s.questions[sessionID] : undefined)) || []
 
-  const shortDir = getShortDir(currentSession?.directory)
   const [showScrollButton, setShowScrollButton] = useState(false)
 
   // Message navigation (#214) — docked strip, not floating controls.
@@ -306,36 +236,6 @@ export default function SessionScreen() {
   const lastDisconnectReason = useEvents((s) => s.lastDisconnectReason)
   const [showConnectedFlash, setShowConnectedFlash] = useState(false)
   const prevReconnecting = useRef(false)
-
-  // Voice input — transcript appends to the text input on completion
-  const speech = useSpeech(
-    useCallback((text: string) => {
-      setInput((prev) => (prev ? prev + " " + text : text))
-    }, []),
-  )
-
-  // Surface speech recognition failures (e.g. mic permission denied). Keyed
-  // on the error value itself so it only fires once per distinct error, not
-  // on every re-render while it remains set.
-  useEffect(() => {
-    if (!speech.error) return
-    Alert.alert(t("session.alerts.speechErrorTitle"), t("session.alerts.speechErrorMessage"))
-  }, [speech.error, t])
-
-  // Slash command state
-  const slashActive = input.startsWith("/") && !input.includes(" ")
-  const slashQuery = slashActive ? input.slice(1) : ""
-
-  const allCommands = useMemo<SlashCommand[]>(() => {
-    const custom: SlashCommand[] = serverCommands.map((cmd) => ({
-      trigger: cmd.name,
-      title: cmd.name,
-      description: cmd.description,
-      icon: "code-slash-outline",
-      type: "custom",
-    }))
-    return [...custom, ...BUILTIN_COMMANDS]
-  }, [serverCommands])
 
   // While a revert is pending, the reverted message and everything after it
   // still exist server-side (cleanup only runs on the next prompt/unrevert)
@@ -693,133 +593,29 @@ export default function SessionScreen() {
     }
   }, [currentSession?.id, messages?.length])
 
-  // Slash command handler
-  const handleSlashSelect = useCallback(
-    (cmd: SlashCommand) => {
-      if (cmd.type === "builtin") {
-        switch (cmd.trigger) {
-          case "new":
-            router.back()
-            return
-          case "model":
-            setInput("")
-            modelSheetRef.current?.expand()
-            return
-          case "agent":
-            setInput("")
-            cycleAgent()
-            return
+  const handleBuiltinCommand = useCallback(
+    async (trigger: string) => {
+      if (trigger === "new") {
+        router.dismissTo("/")
+        return
+      }
+      if (trigger === "compact" && sessionClient && sessionID) {
+        try {
+          await sessionClient.session.compact(sessionID, model ?? undefined)
+        } catch (err) {
+          Alert.alert(t("composer.commandFailed"), err instanceof Error ? err.message : String(err))
         }
       }
-      setInput(`/${cmd.trigger} `)
     },
-    [router, cycleAgent],
+    [router, sessionClient, sessionID, model, t],
   )
-
-  // --- Image picking ---
-
-  // Convert any image (including HEIC/HEIF from iOS) to guaranteed JPEG bytes
-  const MAX_DIMENSION = 1568 // Anthropic recommended max
-  async function toJpeg(uri: string, width: number, height: number): Promise<Attachment> {
-    const actions: ImageManipulator.Action[] = []
-    if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
-      const scale = MAX_DIMENSION / Math.max(width, height)
-      actions.push({ resize: { width: Math.round(width * scale), height: Math.round(height * scale) } })
-    }
-    const result = await ImageManipulator.manipulateAsync(uri, actions, {
-      format: ImageManipulator.SaveFormat.JPEG,
-      compress: 0.8,
-      base64: true,
-    })
-    return {
-      uri: result.uri,
-      mime: "image/jpeg",
-      filename: "image.jpg",
-      width: result.width,
-      height: result.height,
-      base64: result.base64 || undefined,
-    }
-  }
-
-  const pickFromLibrary = useCallback(async () => {
-    let result: ImagePicker.ImagePickerResult
-    try {
-      result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        allowsMultipleSelection: true,
-        selectionLimit: 10,
-        quality: 1, // full quality - we compress in manipulator
-      })
-    } catch (err) {
-      console.error("Failed to launch image library:", err)
-      Alert.alert(t("session.alerts.imageFailedTitle"), t("session.alerts.imageFailedMessage"))
-      return
-    }
-    if (result.canceled) return
-    const settled = await Promise.allSettled(result.assets.map((a) => toJpeg(a.uri, a.width, a.height)))
-    const items = settled.filter((r) => r.status === "fulfilled").map((r) => r.value)
-    if (items.length) setAttachments((prev) => [...prev, ...items])
-    if (settled.some((r) => r.status === "rejected")) {
-      console.error(
-        "Failed to process image(s):",
-        settled.filter((r) => r.status === "rejected").map((r) => r.reason),
-      )
-      Alert.alert(t("session.alerts.imageFailedTitle"), t("session.alerts.imageFailedMessage"))
-    }
-  }, [t])
-
-  const pickFromCamera = useCallback(async () => {
-    const perm = await ImagePicker.requestCameraPermissionsAsync()
-    if (!perm.granted) {
-      Alert.alert(t("session.alerts.cameraPermissionTitle"), t("session.alerts.cameraPermissionMessage"))
-      return
-    }
-    let result: ImagePicker.ImagePickerResult
-    try {
-      result = await ImagePicker.launchCameraAsync({ quality: 1 })
-    } catch (err) {
-      console.error("Failed to launch camera:", err)
-      Alert.alert(t("session.alerts.imageFailedTitle"), t("session.alerts.imageFailedMessage"))
-      return
-    }
-    if (result.canceled) return
-    const a = result.assets[0]
-    try {
-      const item = await toJpeg(a.uri, a.width, a.height)
-      setAttachments((prev) => [...prev, item])
-    } catch (err) {
-      console.error("Failed to process photo:", err)
-      Alert.alert(t("session.alerts.imageFailedTitle"), t("session.alerts.imageFailedMessage"))
-    }
-  }, [t])
-
-  const pasteFromClipboard = useCallback(async () => {
-    // Try image first
-    const hasImage = await Clipboard.hasImageAsync()
-    if (hasImage) {
-      const img = await Clipboard.getImageAsync({ format: "png" })
-      if (img?.data) {
-        const uri = img.data.startsWith("data:") ? img.data : `data:image/png;base64,${img.data}`
-        const item = await toJpeg(uri, img.size.width, img.size.height)
-        setAttachments((prev) => [...prev, item])
-        return
-      }
-    }
-    // Fall back to text
-    const hasText = await Clipboard.hasStringAsync()
-    if (hasText) {
-      const text = await Clipboard.getStringAsync()
-      if (text) {
-        setInput((prev) => prev + text)
-        return
-      }
-    }
-    Alert.alert(t("session.alerts.emptyClipboardTitle"), t("session.alerts.emptyClipboardMessage"))
-  }, [t])
-
-  const removeAttachment = useCallback((index: number) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== index))
-  }, [])
+  const builtinCommands = useMemo<SlashCommand[]>(
+    () => [
+      ...BUILTIN_COMMANDS,
+      { trigger: "compact", title: t("composer.compactTitle"), description: t("composer.compactDescription"), icon: "contract-outline", type: "builtin" },
+    ],
+    [t],
+  )
 
   // --- Send ---
   const handleSend = async () => {
@@ -834,6 +630,8 @@ export default function SessionScreen() {
     const files = [...attachments]
     setInput("")
     setAttachments([])
+    // Your own message should always come into view, even from far up the chat.
+    scrollToBottom(false)
 
     // Server slash commands (no attachments for commands)
     if (text.startsWith("/") && files.length === 0) {
@@ -848,7 +646,10 @@ export default function SessionScreen() {
             agent,
             model: model ? `${model.providerID}/${model.modelID}` : undefined,
           })
-          .catch((err) => console.error("Command failed:", err))
+          .catch((err) => {
+            setInput((prev) => prev || text)
+            Alert.alert(t("composer.commandFailed"), err instanceof Error ? err.message : String(err))
+          })
         return
       }
     }
@@ -1099,26 +900,6 @@ export default function SessionScreen() {
     if (Platform.OS === "android") ToastAndroid.show(t("session.actions.copied"), ToastAndroid.SHORT)
   }, [t])
 
-  const handleModelSelect = useCallback(
-    (providerID: string, modelID: string) => {
-      setModel({ providerID, modelID })
-    },
-    [setModel],
-  )
-
-  // Current agent display
-  const currentAgent = agents.find((a) => a.name === agent)
-  const agentColor = currentAgent?.color || theme.interactive
-  const modelLabel = model?.modelID ? model.modelID.split("/").pop() || model.modelID : "default"
-
-  // Variants for current model (for reasoning effort picker)
-  const currentModelVariants = useMemo(() => {
-    if (!model) return undefined
-    const provider = providers.find((p) => p.id === model.providerID)
-    const found = provider?.models.find((m) => m.id === model.modelID)
-    return found?.variants
-  }, [model, providers])
-
   // Docked navigation strip (#214) — derived state for the strip below.
   // nav.ids is newest-first (messageData order); N counts from the oldest,
   // so N = total - index. The strip shows only when scrolled past the
@@ -1184,7 +965,6 @@ export default function SessionScreen() {
   const headerDepsRef = useRef<{
     sessionId: string | undefined
     title: string | undefined
-    shortDir: string | null
     costText: string | null
     showInfo: boolean
     isDark: boolean
@@ -1197,7 +977,6 @@ export default function SessionScreen() {
     headerDepsRef.current = {
       sessionId: currentSession?.id,
       title: currentSession?.title,
-      shortDir,
       costText,
       showInfo,
       isDark,
@@ -1209,7 +988,7 @@ export default function SessionScreen() {
   // re-renders on every streamed message, and inline options pushed a native
   // header-config update each render. The gates above keep that update out
   // of the transition window and off other sessions' values (#325).
-  // headerRight keeps a constant child structure — directory badge, cost,
+  // headerRight keeps a constant child structure — cost
   // and stats toggle are always mounted; absent values render an invisible
   // placeholder (space-reserving, hidden from accessibility) so only text
   // content changes across dep steps and Fabric never inserts/removes
@@ -1223,14 +1002,6 @@ export default function SessionScreen() {
       title: deps.title || deps.t("session.titleFallback"),
       headerRight: () => (
         <View style={s.headerRight}>
-          <View
-            style={[s.dirBadge, !deps.shortDir && s.headerSlotHidden]}
-            accessibilityElementsHidden={!deps.shortDir}
-            importantForAccessibility={deps.shortDir ? "auto" : "no-hide-descendants"}
-          >
-            <Ionicons name="folder-outline" size={14} color={theme.textBase} />
-            <Text style={[s.dirText]}>{deps.shortDir ?? " "}</Text>
-          </View>
           <Text
             testID="session-cost"
             style={[s.costText, !deps.costText && s.headerSlotHidden]}
@@ -1239,10 +1010,17 @@ export default function SessionScreen() {
           >
             {deps.costText ?? " "}
           </Text>
-          <TouchableOpacity testID="session-info-toggle" onPress={() => setShowInfo((v) => !v)} hitSlop={8}>
+          <TouchableOpacity
+            testID="session-info-toggle"
+            onPress={() => setShowInfo((v) => !v)}
+            style={s.headerButton}
+            accessibilityRole="button"
+            accessibilityLabel={deps.t("chat.sessionInfo.meta.messages")}
+            accessibilityState={{ expanded: deps.showInfo }}
+          >
             <Ionicons
-              name={deps.showInfo ? "stats-chart" : "stats-chart-outline"}
-              size={20}
+              name={deps.showInfo ? "information-circle" : "information-circle-outline"}
+              size={23}
               color={deps.showInfo ? theme.interactive : theme.textBase}
             />
           </TouchableOpacity>
@@ -1349,7 +1127,7 @@ export default function SessionScreen() {
   // headerDepsRef (above) and apply on transitionEnd / fallback.
   useEffect(() => {
     applyHeader()
-  }, [applyHeader, currentSession?.id, currentSession?.title, shortDir, costText, showInfo, isDark, t])
+  }, [applyHeader, currentSession?.id, currentSession?.title, costText, showInfo, isDark, t])
 
   return (
     <>
@@ -1357,7 +1135,7 @@ export default function SessionScreen() {
         style={[
           s.container,
           
-          Platform.OS === "android" && { paddingBottom: jsKeyboardPadding },
+          Platform.OS === "android" && { paddingBottom: keyboardPadding },
         ]}
         // iOS keeps behavior="padding" with its established offset (90).
         // Android applies the IME-reported height directly as bottom
@@ -1570,9 +1348,9 @@ export default function SessionScreen() {
                   name="chevron-down"
                   size={14}
                   style={{ marginBottom: -7 }}
-                  color={theme.buttonPrimaryText}
+                  color={theme.textStrong}
                 />
-                <Ionicons name="chevron-down" size={14} color={theme.buttonPrimaryText} />
+                <Ionicons name="chevron-down" size={14} color={theme.textStrong} />
               </View>
               <Text style={[s.navPillText, s.navLatestText, ]}>
                 {t("session.nav.latest")}
@@ -1605,138 +1383,34 @@ export default function SessionScreen() {
           />
         ))}
 
-        {/* Slash popover */}
-        {slashActive && (
-          <SlashPopover query={slashQuery} commands={allCommands} isDark={isDark} onSelect={handleSlashSelect} />
-        )}
-
-        {/* Agent/model toolbar */}
-        <View style={[s.toolbar, ]}>
-          <TouchableOpacity
-            style={[s.agentChip, { borderColor: agentColor }]}
-            onPress={() => cycleAgent()}
-            onLongPress={() => cycleAgent(-1)}
-          >
-            <View style={[s.agentDot, { backgroundColor: agentColor }]} />
-            <Text style={[s.agentLabel, isDark && s.textWhite]}>{agent || "build"}</Text>
-            <Ionicons name="swap-horizontal-outline" size={12} color={theme.textBase} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[s.modelChip, ]}
-            onPress={() => modelSheetRef.current?.expand()}
-            testID="model-chip"
-          >
-            <Ionicons name="hardware-chip-outline" size={14} color={theme.textBase} />
-            <Text style={[s.modelLabel, ]} numberOfLines={1}>
-              {modelLabel}
-            </Text>
-          </TouchableOpacity>
-
-          {currentModelVariants && Object.keys(currentModelVariants).length > 0 && (
-            <TouchableOpacity
-              style={[s.variantChip,  variant && s.variantChipActive]}
-              onPress={() => variantSheetRef.current?.expand()}
-              testID="variant-chip"
-            >
-              <Ionicons name="flash-outline" size={14} color={variant ? (theme.interactive) : theme.textBase} />
-              <Text style={[s.variantLabel,  variant && s.variantLabelActive]} numberOfLines={1}>
-                {variant ? variant.charAt(0).toUpperCase() + variant.slice(1) : t("session.toolbar.auto")}
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Attachment preview */}
-        <ImageAttachments attachments={attachments} isDark={isDark} onRemove={removeAttachment} />
-
-        {/* Input */}
-        <View
-          style={[s.inputContainer,  { paddingBottom: Math.max(12, insets.bottom) }]}
-        >
-          <View style={s.inputRow}>
-            {/* Attach button */}
-            <TouchableOpacity style={s.attachBtn} onPress={pickFromLibrary} onLongPress={pickFromCamera}>
-              <Ionicons name="add-circle-outline" size={26} color={theme.textBase} />
-            </TouchableOpacity>
-
-            {/* Clipboard paste button */}
-            <TouchableOpacity style={s.attachBtn} onPress={pasteFromClipboard}>
-              <Ionicons name="clipboard-outline" size={22} color={theme.textBase} />
-            </TouchableOpacity>
-
-            <TextInput
-              style={[s.input,  speech.listening && s.inputListening, { maxHeight: inputMaxHeight }]}
-              placeholder={
-                speech.listening
-                  ? t("session.input.placeholderListening")
-                  : isSending
-                    ? t("session.input.placeholderFollowUp")
-                    : t("session.input.placeholderDefault")
-              }
-              placeholderTextColor={speech.listening ? (theme.error) : theme.textWeak}
-              value={speech.listening ? speech.transcript : input}
-              onChangeText={speech.listening ? undefined : setInput}
-              editable={!speech.listening}
-              multiline
-              scrollEnabled
-              maxLength={10000}
-              testID="chat-message-input"
-            />
-            {/* Stop button: only when busy and no input */}
-            {isSending && !input.trim() && attachments.length === 0 && !speech.listening && (
-              <TouchableOpacity style={s.stopBtn} onPress={abortSession}>
-                <Ionicons name="stop" size={20} color="#ffffff" />
-              </TouchableOpacity>
-            )}
-            {/* Mic button: when no input, not sending, and not listening */}
-            {!isSending && !input.trim() && attachments.length === 0 && !speech.listening && (
-              <TouchableOpacity style={s.micBtn} onPress={speech.start}>
-                <Ionicons name="mic" size={22} color={theme.textBase} />
-              </TouchableOpacity>
-            )}
-            {/* Listening indicator: tap to stop */}
-            {speech.listening && (
-              <TouchableOpacity style={s.micBtnActive} onPress={speech.stop}>
-                <Ionicons name="mic" size={22} color="#ffffff" />
-              </TouchableOpacity>
-            )}
-            {/* Send button: when there's input */}
-            {!speech.listening && (input.trim() || attachments.length > 0) && (
-              <TouchableOpacity style={[s.sendBtn, ]} onPress={handleSend} testID="chat-send-button">
-                <Ionicons name="send" size={20} color={theme.buttonPrimaryText} />
-              </TouchableOpacity>
-            )}
-          </View>
+        <View style={[s.composer, { paddingBottom: bottomPadding }]}>
+          <Composer
+            value={input}
+            onChange={setInput}
+            attachments={attachments}
+            onAttachmentsChange={setAttachments}
+            onSend={handleSend}
+            onStop={abortSession}
+            busy={isSending || isBusy}
+            placeholder={isSending ? t("session.input.placeholderFollowUp") : t("session.input.placeholderDefault")}
+            maxInputHeight={maxInputHeight}
+            sheets={sheets}
+            onBuiltinCommand={handleBuiltinCommand}
+            builtinCommands={builtinCommands}
+          />
         </View>
       </KeyboardAvoidingView>
 
-      {/* Model picker bottom sheet */}
-      <ModelPicker
-        sheetRef={modelSheetRef}
-        providers={providers}
-        selected={model}
-        isDark={isDark}
-        onSelect={handleModelSelect}
-      />
-
-      {/* Reasoning effort (variant) picker bottom sheet */}
-      <VariantPicker
-        sheetRef={variantSheetRef}
-        variants={currentModelVariants}
-        selected={variant}
-        isDark={isDark}
-        onSelect={setVariant}
-      />
+      <ComposerPickers sheets={sheets} />
     </>
   )
 }
 
 const createStyles = (t: Theme) => StyleSheet.create({
-container: { flex: 1, backgroundColor: t.surfaceRaised },
+container: { flex: 1, backgroundColor: t.background },
 loading: { flex: 1, justifyContent: "center", alignItems: "center" },
 listWrap: { flex: 1, position: "relative" },
-messageList: { padding: 16, paddingBottom: 8 },
+messageList: { padding: 16, paddingHorizontal: 20, paddingBottom: 8 },
 navStrip: {
     flexDirection: "row",
     alignItems: "center",
@@ -1746,7 +1420,7 @@ navStrip: {
     paddingHorizontal: 12,
     borderTopWidth: 1,
     borderTopColor: t.borderWeak,
-    backgroundColor: t.surfaceRaised,
+    backgroundColor: t.background,
   },
 navPill: {
     flexDirection: "row",
@@ -1755,16 +1429,13 @@ navPill: {
     gap: 4,
     minHeight: 44,
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: t.borderWeak,
     borderRadius: 22,
   },
 navPillDisabled: { opacity: 0.45 },
-navPillText: { fontSize: 14, fontWeight: "600", color: t.textStrong },
-navCounter: { fontSize: 14, fontWeight: "700", color: t.textBase },
-navLatest: { backgroundColor: t.buttonPrimary, borderColor: t.textStrong },
-navLatestText: { color: t.buttonPrimaryText },
+navPillText: { fontSize: 14, fontWeight: "500", color: t.textStrong },
+navCounter: { fontSize: 14, color: t.textWeak },
+navLatest: { backgroundColor: t.surfaceInteractiveWeak },
+navLatestText: { color: t.textStrong, fontWeight: "600" },
 navDoubleCaret: { flexDirection: "column", alignItems: "center" },
 loadingMore: {
     flexDirection: "row",
@@ -1780,168 +1451,33 @@ emptyOverlay: {
     alignItems: "center",
     paddingVertical: 64,
   },
-empty: { flex: 1, justifyContent: "center", alignItems: "center", paddingVertical: 64 },
-emptyText: { fontSize: 16, color: t.textWeak, marginTop: 12 },
-emptyHint: { fontSize: 13, color: t.textWeaker, marginTop: 4 },
-textWhite: { color: t.buttonPrimaryText },
-toolbar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderTopWidth: 1,
-    borderTopColor: t.borderWeak,
-    backgroundColor: t.surfaceRaised,
-  },
-agentChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-agentDot: { width: 8, height: 8, borderRadius: 4 },
-agentLabel: { fontSize: 12, fontWeight: "600", color: t.textStrong },
-modelChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: t.borderWeaker,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-modelLabel: { fontSize: 12, color: t.textBase, maxWidth: 160 },
-variantChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: t.borderWeaker,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-variantChipActive: { backgroundColor: t.surfaceInteractiveWeak },
-variantLabel: { fontSize: 12, color: t.textBase },
-variantLabelActive: { color: t.interactive },
-inputContainer: {
-    padding: 12,
-    borderTopWidth: 1,
-    borderTopColor: t.borderWeaker,
-    backgroundColor: t.background,
-  },
-inputRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-  },
-attachBtn: {
-    width: 36,
-    height: 40,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-input: {
-    flex: 1,
-    backgroundColor: t.surfaceRaised,
-    borderWidth: 1,
-    borderColor: t.borderWeak,
-    borderRadius: 24,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    fontSize: 16,
-    maxHeight: 120,
-    color: t.textStrong,
-  },
-inputListening: { borderWidth: 1, borderColor: t.error },
-sendBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: t.buttonPrimary,
-    justifyContent: "center",
-    alignItems: "center",
-    marginLeft: 8,
-  },
-sendBtnDisabled: { backgroundColor: t.textWeaker },
-micBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: "center",
-    alignItems: "center",
-    marginLeft: 8,
-  },
-micBtnActive: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: t.error,
-    justifyContent: "center",
-    alignItems: "center",
-    marginLeft: 8,
-  },
-stopBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: t.error,
-    justifyContent: "center",
-    alignItems: "center",
-    marginLeft: 8,
-  },
+emptyText: { fontSize: 17, fontWeight: "600", color: t.textStrong, marginTop: 12 },
+emptyHint: { fontSize: 14, color: t.textWeak, marginTop: 4 },
+composer: { paddingHorizontal: 12, paddingTop: 4, backgroundColor: t.background },
 headerRight: { flexDirection: "row", alignItems: "center", gap: 8 },
-dirBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: t.borderWeaker,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-dirText: { fontSize: 12, color: t.textBase, fontWeight: "500" },
+headerButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 costText: { fontSize: 13, color: t.textStrong, fontWeight: "600", fontVariant: ["tabular-nums"] },
 headerSlotHidden: { opacity: 0 },
 banner: {
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    alignItems: "center",
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 16,
   },
-bannerReconnecting: { backgroundColor: t.warning },
-bannerConnected: { backgroundColor: "#065f46" },
-bannerText: { color: t.buttonPrimaryText, fontSize: 13, fontWeight: "500" },
+bannerReconnecting: { backgroundColor: t.surfaceInteractiveWeak },
+bannerConnected: { backgroundColor: t.surfaceSuccess },
+bannerText: { color: t.textStrong, fontSize: 14, lineHeight: 20 },
 bannerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 12 },
 bannerTextCol: { flex: 1 },
-bannerSubText: { fontSize: 12, color: "#F3E3B3" },
-bannerCopyPill: {
-    backgroundColor: t.markdownCodeBg,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-bannerCopyText: { color: t.warning, fontSize: 13, fontWeight: "700" },
-bannerError: {
-    backgroundColor: t.error,
-    flexDirection: "column",
-    alignItems: "stretch",
-    gap: 4,
-  },
-bannerErrorRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 12,
-  },
-bannerErrorNext: { flex: 1, color: t.surfaceCritical, fontSize: 12 },
-bannerErrorActions: { flexDirection: "row", gap: 16 },
-bannerErrorAction: { color: t.surfaceCritical, fontSize: 13, fontWeight: "700" },
-bannerRevert: {
-    backgroundColor: t.interactive,
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-bannerAction: { color: t.surfaceInteractiveWeak, fontSize: 13, fontWeight: "700" },
+bannerSubText: { fontSize: 13, color: t.textBase },
+bannerCopyPill: { borderRadius: 12, borderWidth: 1, borderColor: t.borderWeak, paddingHorizontal: 12, paddingVertical: 5 },
+bannerCopyText: { color: t.textStrong, fontSize: 13, fontWeight: "600" },
+bannerError: { backgroundColor: t.surfaceCritical, gap: 6 },
+bannerErrorRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
+bannerErrorNext: { flex: 1, color: t.textBase, fontSize: 13 },
+bannerErrorActions: { flexDirection: "row", gap: 18 },
+bannerErrorAction: { color: t.error, fontSize: 14, fontWeight: "600" },
+bannerRevert: { backgroundColor: t.surfaceInteractiveWeak, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+bannerAction: { color: t.interactive, fontSize: 14, fontWeight: "600" },
 })

@@ -15,12 +15,11 @@ interface VariantOption {
 interface Props {
   variants: Record<string, { reasoningEffort?: string }> | undefined
   selected: string | null
-  isDark: boolean
   onSelect: (variant: string | null) => void
   sheetRef: React.RefObject<BottomSheet | null>
 }
 
-export function VariantPicker({ variants, selected, isDark, onSelect, sheetRef }: Props) {
+export function VariantPicker({ variants, selected, onSelect, sheetRef }: Props) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
   const { t } = useTranslation()
@@ -60,13 +59,13 @@ export function VariantPicker({ variants, selected, isDark, onSelect, sheetRef }
       enableDynamicSizing={false}
       enablePanDownToClose
       backgroundStyle={s.sheet}
-      handleIndicatorStyle={{ backgroundColor: isDark ? theme.textWeak : theme.textWeaker }}
+      handleIndicatorStyle={{ backgroundColor: theme.textWeaker }}
       backdropComponent={(props) => (
         <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} opacity={0.5} />
       )}
     >
       <View style={s.header}>
-        <Text style={[s.title, isDark && s.textWhite]}>{t("chat.variantPicker.title")}</Text>
+        <Text style={[s.title]}>{t("chat.variantPicker.title")}</Text>
       </View>
       <BottomSheetFlatList
         data={options}
@@ -80,10 +79,10 @@ export function VariantPicker({ variants, selected, isDark, onSelect, sheetRef }
               testID={`variant-option-${item.id ?? "auto"}`}
             >
               <View style={s.rowText}>
-                <Text style={[s.rowName, isDark && s.textWhite]}>{item.label}</Text>
+                <Text style={[s.rowName]}>{item.label}</Text>
                 <Text style={[s.rowDesc, ]}>{item.description}</Text>
               </View>
-              {active && <Ionicons name="checkmark-circle" size={20} color="#1456F7" />}
+              {active && <Ionicons name="checkmark-circle" size={20} color={theme.interactive} />}
             </TouchableOpacity>
           )
         }}
@@ -94,18 +93,15 @@ export function VariantPicker({ variants, selected, isDark, onSelect, sheetRef }
 }
 
 const createStyles = (t: Theme) => StyleSheet.create({
-sheet: { backgroundColor: t.surfaceRaised },
+sheet: { backgroundColor: t.surfaceRaised, borderRadius: 26 },
 header: { paddingHorizontal: 16, paddingBottom: 12 },
 title: { fontSize: 18, fontWeight: "700", color: t.textStrong },
-textWhite: { color: t.buttonPrimaryText },
 content: { paddingBottom: 40 },
 row: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
     paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: t.borderWeak,
   },
 rowSelected: { backgroundColor: t.surfaceInteractiveWeak },
 rowText: { flex: 1 },

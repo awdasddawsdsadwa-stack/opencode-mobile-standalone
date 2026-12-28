@@ -1,13 +1,15 @@
 // Generated from upstream opencode-mobile theme presets
 // (android/app/src/main/assets/theme-presets/*.json, manifest order preserved).
 // Regenerate by re-running the conversion against upstream; do not hand-edit values.
+// Exception: "clay" is this app's own default and is not part of the upstream set.
 import type { Theme } from "./theme.ts"
 
-export type PresetId = "porcelain" | "linen" | "signal" | "hotline" | "phosphor"
+export type PresetId = "clay" | "porcelain" | "linen" | "signal" | "hotline" | "phosphor"
 
-export const PRESET_IDS: PresetId[] = ["porcelain", "linen", "signal", "hotline", "phosphor"]
+export const PRESET_IDS: PresetId[] = ["clay", "porcelain", "linen", "signal", "hotline", "phosphor"]
 
 export const PRESET_META: Record<PresetId, { name: string; blurb: string }> = {
+  clay: { name: "Clay", blurb: "Warm paper, terracotta accent" },
   porcelain: { name: "Porcelain", blurb: "Near-white / near-black" },
   linen: { name: "Linen", blurb: "Warm paper / espresso" },
   signal: { name: "Signal", blurb: "True white / true black" },
@@ -16,6 +18,98 @@ export const PRESET_META: Record<PresetId, { name: string; blurb: string }> = {
 }
 
 export const THEME_PRESETS: Record<PresetId, { light: Theme; dark: Theme }> = {
+  "clay": {
+    "light": {
+      "background": "#FAF9F5",
+      "surface": "#F5F4EE",
+      "surfaceRaised": "#FFFFFF",
+      "surfaceInteractiveWeak": "#F0EEE6",
+      "surfaceSuccess": "#E6EFE0",
+      "surfaceCritical": "#F9E4DF",
+      "textStrong": "#1F1E1D",
+      "textBase": "#5E5D59",
+      "textWeak": "#6B6A64",
+      "textWeaker": "#B4B2A7",
+      "textInteractive": "#A94B2C",
+      "iconInvert": "#FFFFFF",
+      "borderWeak": "#E3E0D5",
+      "borderWeaker": "#EFEDE5",
+      "iconBase": "#6B6A64",
+      "iconStrong": "#1F1E1D",
+      "buttonPrimary": "#B5532F",
+      "interactive": "#A94B2C",
+      "success": "#4A7A33",
+      "warning": "#8F6512",
+      "error": "#B3362A",
+      "info": "#5A6B8C",
+      "diffAdd": "#3F7A2E",
+      "diffDelete": "#B3362A",
+      "markdownCodeBg": "#1F1E1D12",
+      "markdownH2": "#1F1E1D",
+      "markdownLinkText": "#A94B2C",
+      "markdownListMarker": "#6B6A64",
+      "buttonPrimaryText": "#FFFFFF",
+      "syntax": {
+        "comment": "#6B6A64",
+        "keyword": "#9C3F7A",
+        "string": "#3F7A2E",
+        "property": "#5A6B8C",
+        "type": "#8F6512",
+        "constant": "#A94B2C",
+        "variable": "#1F1E1D",
+        "operator": "#5E5D59",
+        "punctuation": "#5E5D59",
+        "number": "#A94B2C",
+        "function": "#2F6A9C",
+        "attribute": "#8F6512"
+      }
+    },
+    "dark": {
+      "background": "#262624",
+      "surface": "#1F1E1D",
+      "surfaceRaised": "#30302E",
+      "surfaceInteractiveWeak": "#3A3936",
+      "surfaceSuccess": "#2A3524",
+      "surfaceCritical": "#432824",
+      "textStrong": "#FAF9F5",
+      "textBase": "#C2C0B6",
+      "textWeak": "#A3A198",
+      "textWeaker": "#6E6C64",
+      "textInteractive": "#E08E70",
+      "iconInvert": "#262624",
+      "borderWeak": "#42413D",
+      "borderWeaker": "#363532",
+      "iconBase": "#A3A198",
+      "iconStrong": "#FAF9F5",
+      "buttonPrimary": "#D97757",
+      "interactive": "#E08E70",
+      "success": "#8FBF75",
+      "warning": "#DDB259",
+      "error": "#F08A7B",
+      "info": "#9DB0D3",
+      "diffAdd": "#8FBF75",
+      "diffDelete": "#F08A7B",
+      "markdownCodeBg": "#FAF9F514",
+      "markdownH2": "#FAF9F5",
+      "markdownLinkText": "#E08E70",
+      "markdownListMarker": "#A3A198",
+      "buttonPrimaryText": "#1F1E1D",
+      "syntax": {
+        "comment": "#A3A198",
+        "keyword": "#D996C2",
+        "string": "#8FBF75",
+        "property": "#9DB0D3",
+        "type": "#DDB259",
+        "constant": "#E08E70",
+        "variable": "#FAF9F5",
+        "operator": "#C2C0B6",
+        "punctuation": "#C2C0B6",
+        "number": "#E08E70",
+        "function": "#86B9E0",
+        "attribute": "#DDB259"
+      }
+    }
+  },
   "porcelain": {
     "light": {
       "background": "#F8F8F8",

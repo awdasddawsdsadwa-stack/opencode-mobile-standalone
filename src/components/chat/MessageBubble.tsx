@@ -1,13 +1,16 @@
 import type { Theme } from "../../lib/theme"
 import { useTheme } from "../../stores/theme"
-import { memo, useMemo } from "react"
-import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity, Dimensions, Platform } from "react-native"
-import { Ionicons } from "@expo/vector-icons"
+import { memo, useMemo, useState } from "react"
+import { View, Text, Image, StyleSheet, ScrollView, Dimensions, Platform } from "react-native"
+import * as Clipboard from "expo-clipboard"
+import { useTranslation } from "react-i18next"
 import { Markdown, LinkifiedText } from "../markdown"
-import { ToolCallCard } from "./ToolCallCard"
+import { IconButton } from "../ui"
+import { ToolGroup } from "./ToolGroup"
 import { ReasoningBlock } from "./ReasoningBlock"
 import type { Message, Part } from "../../lib/sdk"
 import { hasSelectableContent } from "../../lib/message-text"
+import { messageBlocks } from "../../lib/tool-summary"
 
 const SCREEN_WIDTH = Dimensions.get("window").width
 
@@ -19,8 +22,8 @@ interface Props {
   message: Message
   parts: Part[]
   isDark: boolean
-  // Message actions arrive as buttons in the bubble header (see the header
-  // comment in the render). There is deliberately no bubble-wide press or
+  // Message actions are buttons under the message (see the comment in the
+  // render). There is deliberately no bubble-wide press or
   // long-press: it competed with horizontal scrolling in code blocks and with
   // text selection, and holding a message no longer pops anything. Handlers are
   // identified by messageID (not a closure over parts) so they stay correct even
@@ -35,14 +38,22 @@ export const MessageBubble = memo(
   function MessageBubble({ message, parts, isDark, onSelectText, onEdit }: Props) {
     const theme = useTheme()
     const s = useMemo(() => createStyles(theme), [theme])
+    const { t } = useTranslation()
     const isUser = message.role === "user"
+    const [copied, setCopied] = useState(false)
 
-    const textParts = parts.filter((p) => p.type === "text")
-    const reasoningParts = parts.filter((p) => p.type === "reasoning")
-    const toolParts = parts.filter((p) => p.type === "tool")
     const fileParts = parts.filter((p) => p.type === "file" && isImageMime(p.mime))
-    const text = textParts.map((p) => p.text).join("\n") || ""
-    const reasoning = reasoningParts.map((p) => p.text).join("\n") || ""
+    const blocks = useMemo(() => messageBlocks(parts), [parts])
+    const text = blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n\n")
+    // One answer is several messages, one per step. Actions go under the last
+    // one only, or they would break it into pieces.
+    const showActions = isUser || (text.length > 0 && !!message.time.completed && message.finish !== "tool-calls")
+
+    const copy = async () => {
+      await Clipboard.setStringAsync(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }
 
     return (
       <View
@@ -52,113 +63,64 @@ export const MessageBubble = memo(
         ]}
         testID={`chat-bubble-${message.role}`}
       >
-        {/* Role indicator */}
-        <View style={s.header}>
-          <Ionicons
-            name={isUser ? "person" : "sparkles"}
-            size={14}
-            color={isUser ? (theme.textStrong) : theme.interactive}
-          />
-          <Text style={[s.role, isUser && s.roleUser, isDark && s.textWhite]}>{isUser ? "You" : "Assistant"}</Text>
-          {message.model && <Text style={[s.modelTag, ]}>{message.model.modelID}</Text>}
-          {!isUser && message.modelID && <Text style={[s.modelTag, ]}>{message.modelID}</Text>}
-          {/* Message actions are taps in a right-aligned group at the end of the
-              header row — "Select text" sits immediately left of "Edit". Nothing
-              here is a bubble-wide gesture: a long-press on the bubble competed
-              with horizontal scrolling in code blocks and with text selection.
-              Labels are explicitly non-selectable so a tap can't be swallowed. */}
-          {(onSelectText || onEdit) && (
-            <View style={s.actions}>
-              {onSelectText && hasSelectableContent(parts) && (
-                <TouchableOpacity
-                  style={[s.selectChip, ]}
-                  hitSlop={8}
-                  onPress={() => onSelectText(message.id)}
-                  testID={`message-select-text-${message.id}`}
-                >
-                  <Text selectable={false} style={[s.selectChipText, ]}>
-                    Select text
-                  </Text>
-                </TouchableOpacity>
+        <View style={isUser ? s.userBody : undefined}>
+          {fileParts.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={s.imageRow}
+              style={s.imageScroll}
+            >
+              {fileParts.map((fp) => (
+                <Image key={fp.id} source={{ uri: fp.url }} style={s.attachedImage} resizeMode="cover" accessibilityLabel={fp.filename ?? "Attached image"} />
+              ))}
+            </ScrollView>
+          )}
+
+          {isUser
+            ? // Android: inline selection in a list row is unreliable (RN#46999),
+              // so user text selects through the "Select text" sheet. Bare URLs
+              // linkify through LinkifiedText (issue #284).
+              text.length > 0 && <LinkifiedText text={text} style={s.messageText} selectable={Platform.OS === "ios"} isDark={isDark} />
+            : // In the order the agent produced them: text, then the tools it
+              // ran, then what it said about the result.
+              blocks.map((block) =>
+                block.type === "tools" ? (
+                  <ToolGroup key={block.key} tools={block.tools} isDark={isDark} />
+                ) : block.type === "reasoning" ? (
+                  <ReasoningBlock key={block.key} text={block.text} isDark={isDark} />
+                ) : (
+                  <Markdown key={block.key}>{block.text}</Markdown>
+                ),
               )}
-              {isUser && onEdit && (
-                <TouchableOpacity
-                  style={[s.selectChip, ]}
-                  hitSlop={8}
-                  onPress={() => onEdit(message.id)}
-                  testID={`message-edit-${message.id}`}
-                >
-                  <Text selectable={false} style={[s.selectChipText, ]}>
-                    Edit
-                  </Text>
-                </TouchableOpacity>
-              )}
+
+          {/* Run-level failure (assistant message carries `error` when the agent
+              errored out). Without this an errored run looked identical to a
+              successful one when reading history. */}
+          {message.error?.message && (
+            <View style={s.errorBlock}>
+              <Text style={s.errorBlockText} selectable={Platform.OS === "ios"}>
+                {message.error.message}
+              </Text>
             </View>
           )}
         </View>
 
-        {/* Image attachments */}
-        {fileParts.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={s.imageRow}
-            style={s.imageScroll}
-          >
-            {fileParts.map((fp) => (
-              <View key={fp.id} style={s.imageWrap}>
-                <Image source={{ uri: fp.url }} style={s.attachedImage} resizeMode="cover" />
-                {fp.filename && (
-                  <Text style={[s.imageLabel, ]} numberOfLines={1}>
-                    {fp.filename}
-                  </Text>
-                )}
-              </View>
-            ))}
-          </ScrollView>
-        )}
-
-        {/* Reasoning (collapsible) */}
-        {reasoning.length > 0 && <ReasoningBlock text={reasoning} isDark={isDark} />}
-
-        {/* Message text */}
-        {text.length > 0 &&
-          (isUser ? (
-            // Android: inline selection in a list row is unreliable (RN#46999)
-            // and competes with the bubble's long-press, so user text selects
-            // through the "Select text" sheet. iOS has no such conflict.
-            // Bare URLs in user text linkify through LinkifiedText (issue
-            // #284) — same open/copy treatment as assistant markdown links.
-            <LinkifiedText text={text} style={[s.messageText, isDark && s.textWhite]} selectable={Platform.OS === "ios"} isDark={isDark} />
-          ) : (
-            <View style={s.markdownWrap}>
-              <Markdown>{text}</Markdown>
-            </View>
-          ))}
-
-        {/* Tool calls */}
-        {toolParts.map((tool) => (
-          <ToolCallCard key={tool.id} tool={tool} isDark={isDark} />
-        ))}
-
-        {/* Run-level failure (assistant message carries `error` when the agent
-            errored out — provider failure, aborted stream, etc.). Without this
-            an errored run looked identical to a successful one when reading
-            history; the live case is covered by the session error banner. */}
-        {message.error?.message && (
-          <View style={[s.errorBlock, ]}>
-            <Text style={[s.errorBlockText, ]} selectable={Platform.OS === "ios"}>
-              {message.error.message}
-            </Text>
+        {/* Message actions are taps in a row under the message. Nothing here is
+            a bubble-wide gesture: a long-press on the bubble competed with
+            horizontal drags in code blocks and with text selection. */}
+        {showActions && (
+          <View style={[s.actions, isUser && s.actionsUser]}>
+            {text.length > 0 && (
+              <IconButton icon={copied ? "checkmark" : "copy-outline"} size={17} color={theme.textWeak} label={copied ? t("chat.message.copied") : t("chat.message.copy")} onPress={() => void copy()} testID={`message-copy-${message.id}`} />
+            )}
+            {onSelectText && hasSelectableContent(parts) && (
+              <IconButton icon="text-outline" size={18} color={theme.textWeak} label={t("chat.message.selectText")} onPress={() => onSelectText(message.id)} testID={`message-select-text-${message.id}`} />
+            )}
+            {isUser && onEdit && (
+              <IconButton icon="pencil-outline" size={17} color={theme.textWeak} label={t("chat.message.edit")} onPress={() => onEdit(message.id)} testID={`message-edit-${message.id}`} />
+            )}
           </View>
-        )}
-
-        {/* Tokens/cost for assistant messages */}
-        {!isUser && message.tokens && (
-          <Text style={[s.tokens, ]}>
-            {message.tokens.input + message.tokens.output} tokens
-            {message.cost ? ` · $${message.cost.toFixed(4)}` : ""}
-          </Text>
         )}
       </View>
     )
@@ -183,60 +145,21 @@ export const MessageBubble = memo(
 )
 
 const createStyles = (t: Theme) => StyleSheet.create({
-bubble: { marginBottom: 16, padding: 12, borderRadius: 12, maxWidth: "100%" },
-user: { backgroundColor: t.surfaceInteractiveWeak, marginLeft: 32 },
-assistant: { backgroundColor: t.background },
-header: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
-role: { fontSize: 13, fontWeight: "600", color: t.textBase },
-roleUser: { color: t.textStrong },
-textWhite: { color: t.buttonPrimaryText },
-actions: {
-    // Pushes the group to the right edge of the header row; the chips inside it
-    // stay adjacent in source order (Select text, then Edit).
-    marginLeft: "auto",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flexShrink: 0,
-  },
-selectChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: t.borderWeak,
-    flexShrink: 0,
-  },
-selectChipText: { fontSize: 11, color: t.textBase },
-modelTag: {
-    fontSize: 11,
-    color: t.textWeak,
-    backgroundColor: t.borderWeak,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    overflow: "hidden",
-  },
-messageText: { fontSize: 15, lineHeight: 22, color: t.textStrong },
-markdownWrap: { marginHorizontal: -4 },
-tokens: { fontSize: 11, color: t.textWeak, marginTop: 8 },
-errorBlock: {
-    marginTop: 8,
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: t.surfaceCritical,
-    borderWidth: 1,
-    borderColor: t.surfaceCritical,
-  },
-errorBlockText: { color: t.error, fontSize: 13 },
-imageScroll: { marginBottom: 8 },
+bubble: { maxWidth: "100%" },
+user: { alignItems: "flex-end", marginTop: 12, marginBottom: 4, marginLeft: 44 },
+userBody: { maxWidth: "100%", backgroundColor: t.surfaceInteractiveWeak, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
+assistant: { marginBottom: 2 },
+actions: { flexDirection: "row", alignItems: "center", marginLeft: -11, marginBottom: 6 },
+actionsUser: { marginLeft: 0, marginRight: -6, marginBottom: 0 },
+messageText: { fontSize: 16, lineHeight: 24, color: t.textStrong },
+errorBlock: { marginTop: 8, padding: 12, borderRadius: 14, backgroundColor: t.surfaceCritical },
+errorBlockText: { color: t.error, fontSize: 14, lineHeight: 20 },
+imageScroll: { marginBottom: 8, flexGrow: 0 },
 imageRow: { gap: 8 },
-imageWrap: { alignItems: "center" },
 attachedImage: {
     width: Math.min(200, SCREEN_WIDTH * 0.5),
     height: Math.min(200, SCREEN_WIDTH * 0.5),
-    borderRadius: 8,
+    borderRadius: 14,
     backgroundColor: t.borderWeak,
   },
-imageLabel: { fontSize: 10, color: t.textBase, marginTop: 2, maxWidth: 200 },
 })

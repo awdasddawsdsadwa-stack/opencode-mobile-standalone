@@ -5,6 +5,8 @@ import type {
   AdbStatus,
   ShellExecResult,
   McpsAndSkillsResult,
+  WorkspaceList,
+  DevToolsStatus,
 } from "./StandaloneRuntimeModule"
 
 const unavailable = async (): Promise<never> => {
@@ -67,6 +69,13 @@ export default {
   deleteMcpConfig: async () => false,
   saveSkill: async () => false,
   deleteSkill: async () => false,
+  setAgentBusy: async () => {},
+  listWorkspaces: async (): Promise<WorkspaceList> => ({ root: "", sharedRoot: "", fileAccess: false, projects: [] }),
+  createWorkspace: unavailable as unknown as (name: string, shared: boolean) => Promise<string>,
+  hasFileAccess: async () => false,
+  requestFileAccess: async () => false,
+  getDevToolsStatus: async (): Promise<DevToolsStatus> => ({ bundled: false, connected: false, installed: false }),
+  installDevTools: unavailable as unknown as () => Promise<DevToolsStatus>,
   startTerminalSession: async () => "",
   sendTerminalInput: async () => false,
   stopTerminalSession: async () => false,

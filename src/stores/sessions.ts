@@ -19,7 +19,9 @@ import {
   type OlderDecision,
 } from "../lib/message-merge"
 import { isColdSessionLoad, isLiveEventForSession } from "../lib/session-load-reconcile"
+import { upsertPart } from "../lib/part-merge"
 import { selectChildren } from "../lib/session-children"
+import { StreamBatcher } from "../lib/stream-batcher"
 
 // Helper to convert API response to our internal format
 function parseMessages(response: MessageWithParts[]): { messages: Message[]; parts: Record<string, Part[]> } {
@@ -154,6 +156,10 @@ function clientFor(directory?: string): Client | null {
   return connState.client
 }
 
+// Streamed part updates, folded into one store write per frame or so. Each op
+// carries the session it was for and is skipped if another one is open by then.
+const stream = new StreamBatcher<SessionsState>((fold) => useSessions.setState((state) => fold(state)))
+
 export const useSessions = create<SessionsState>((set, get) => ({
   sessions: [],
   currentSession: null,
@@ -183,7 +189,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
       set({ isLoading: true, error: null })
       // A directory-less list includes sessions across projects. Each row carries
       // its own directory into the session route so subsequent operations stay scoped.
-      const sessions = await client.session.list({ roots: true, limit: 50 })
+      const sessions = await client.session.list({ roots: true, limit: 200 })
       set({ sessions, isLoading: false })
     } catch (error) {
       set({ error: "Failed to load sessions", isLoading: false })
@@ -258,6 +264,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
       // stale result so it can't clobber the newer selection.
       if (seq !== selectSeq) return
 
+      stream.flush()
       // Parse the API response format: array of { info, parts }
       const { messages, parts } = parseMessages(page.messages)
 
@@ -493,6 +500,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
     const session = get().currentSession
     if (!client || !session) return
 
+    stream.flush()
     const sessionID = session.id
     const seq = selectSeq
     const flight = openFlight()
@@ -598,7 +606,10 @@ export const useSessions = create<SessionsState>((set, get) => ({
     const { currentSession } = get()
     if (!currentSession) return
 
-    const props = (event as any).properties || {}
+    const props = event.properties || {}
+    const sessionInView = currentSession.id
+    // Anything that isn't a part update must see the parts before it applied.
+    if (event.type !== "message.part.updated" && event.type !== "message.part.delta") stream.flush()
 
     switch (event.type) {
       case "message.updated": {
@@ -624,15 +635,13 @@ export const useSessions = create<SessionsState>((set, get) => ({
         if (part.sessionID && part.sessionID !== currentSession.id) return
         for (const flight of openFlights) flight.touched.add(part.messageID)
 
-        set((state) => {
-          const messageParts = state.parts[part.messageID] || []
-          const exists = messageParts.some((p) => p.id === part.id)
+        stream.push((state) => {
+          if (state.currentSession?.id !== sessionInView) return state
           return {
+            ...state,
             parts: {
               ...state.parts,
-              [part.messageID]: exists
-                ? messageParts.map((p) => (p.id === part.id ? part : p))
-                : [...messageParts, part],
+              [part.messageID]: upsertPart(state.parts[part.messageID] || [], part),
             },
             // See message.updated above — a live part update is just as
             // much proof of life as a message update.
@@ -660,12 +669,12 @@ export const useSessions = create<SessionsState>((set, get) => ({
         // message.part.updated above.
         for (const flight of openFlights) flight.touched.add(messageID)
 
-        set((state) => {
+        stream.push((state) => {
           const messageParts = state.parts[messageID]
-          if (!messageParts) return {}
+          if (!messageParts || state.currentSession?.id !== sessionInView) return state
           const next = applyPartDelta(messageParts, partID, field, delta)
-          if (next === messageParts) return {}
-          return { parts: { ...state.parts, [messageID]: next }, isLoading: false }
+          if (next === messageParts) return state
+          return { ...state, parts: { ...state.parts, [messageID]: next }, isLoading: false }
         })
         break
       }

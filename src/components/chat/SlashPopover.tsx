@@ -16,11 +16,10 @@ export interface SlashCommand {
 interface Props {
   query: string
   commands: SlashCommand[]
-  isDark: boolean
   onSelect: (cmd: SlashCommand) => void
 }
 
-export function SlashPopover({ query, commands, isDark, onSelect }: Props) {
+export function SlashPopover({ query, commands, onSelect }: Props) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
   const { t } = useTranslation()
@@ -35,14 +34,14 @@ export function SlashPopover({ query, commands, isDark, onSelect }: Props) {
     <View style={[s.popover, ]}>
       <ScrollView keyboardShouldPersistTaps="always" style={s.scroll}>
         {filtered.map((cmd) => (
-          <TouchableOpacity key={cmd.trigger} style={[s.item, isDark && s.itemDark]} onPress={() => onSelect(cmd)}>
+          <TouchableOpacity key={cmd.trigger} style={[s.item]} onPress={() => onSelect(cmd)}>
             <Ionicons
               name={cmd.icon as any}
               size={18}
               color={cmd.type === "custom" ? (theme.interactive) : theme.textBase}
             />
             <View style={s.textCol}>
-              <Text style={[s.trigger, isDark && s.textWhite]}>/{cmd.trigger}</Text>
+              <Text style={[s.trigger]}>/{cmd.trigger}</Text>
               {cmd.description && (
                 <Text style={[s.desc, ]} numberOfLines={1}>
                   {cmd.description}
@@ -64,9 +63,12 @@ export function SlashPopover({ query, commands, isDark, onSelect }: Props) {
 const createStyles = (t: Theme) => StyleSheet.create({
 popover: {
     backgroundColor: t.surfaceRaised,
-    borderTopWidth: 1,
-    borderTopColor: t.borderWeak,
-    maxHeight: 220,
+    borderWidth: 1,
+    borderColor: t.borderWeak,
+    borderRadius: 20,
+    overflow: "hidden",
+    maxHeight: 260,
+    marginBottom: 8,
   },
 scroll: { paddingVertical: 4 },
 item: {
@@ -76,11 +78,9 @@ item: {
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
-itemDark: {},
 textCol: { flex: 1 },
-trigger: { fontSize: 14, fontWeight: "600", color: t.textStrong },
-textWhite: { color: t.buttonPrimaryText },
-desc: { fontSize: 12, color: t.textWeak, marginTop: 1 },
+trigger: { fontSize: 15, fontWeight: "500", color: t.textStrong },
+desc: { fontSize: 13, color: t.textWeak, marginTop: 1 },
 badge: {
     backgroundColor: t.surfaceInteractiveWeak,
     paddingHorizontal: 6,

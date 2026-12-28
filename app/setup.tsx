@@ -63,7 +63,7 @@ export default function SetupScreen() {
           <View style={styles.iconCircle}>
             <Ionicons name="terminal" size={32} color={theme.interactive} />
           </View>
-          <Text style={styles.title}>OpenCode Standalone</Text>
+          <Text style={styles.title}>OpenCode</Text>
           <Text style={styles.subtitle}>
             Your built-in AI coding engine runs directly on this device—no PC or external terminal app required.
           </Text>
@@ -133,7 +133,7 @@ export default function SetupScreen() {
 
         <TouchableOpacity style={styles.continueBtn} onPress={handleFinish}>
           <Text style={styles.continueBtnText}>
-            {adbStatus.connected ? "Continue to Sessions" : "Skip & Continue to Sessions"}
+            {adbStatus.connected ? "Continue" : "Skip to Sessions"}
           </Text>
         </TouchableOpacity>
       </ScrollView>

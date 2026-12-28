@@ -1,37 +1,46 @@
 import type { Theme } from "../../lib/theme"
 import { useTheme } from "../../stores/theme"
 import { useMemo, useState, useCallback } from "react"
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Platform } from "react-native"
+import { View, Text, Image, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Platform } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import type { Part } from "../../lib/sdk"
+import { filePathOf, toolError, toolImages, toolInfo, type ToolKind } from "../../lib/tool-summary"
 import { DiffView } from "./DiffView"
 
-const TOOL_ICONS: Record<string, string> = {
-  read: "glasses-outline",
-  list: "list-outline",
-  glob: "search-outline",
-  grep: "search-outline",
-  webfetch: "globe-outline",
-  edit: "code-slash-outline",
-  write: "create-outline",
-  apply_patch: "git-merge-outline",
-  bash: "terminal-outline",
-  task: "git-branch-outline",
-  todowrite: "checkbox-outline",
-  todoread: "checkbox-outline",
+export const TOOL_KIND_ICONS: Record<ToolKind, keyof typeof Ionicons.glyphMap> = {
+  read: "document-text-outline",
+  search: "search-outline",
+  edit: "create-outline",
+  write: "add-circle-outline",
+  run: "terminal-outline",
+  web: "globe-outline",
+  agent: "git-branch-outline",
+  todo: "checkbox-outline",
   question: "chatbubble-ellipses-outline",
-  codesearch: "search-outline",
-  websearch: "globe-outline",
+  skill: "book-outline",
+  device: "phone-portrait-outline",
+  other: "extension-puzzle-outline",
 }
 
 const mono = Platform.OS === "ios" ? "Menlo" : "monospace"
 
-function statusColor(status: string): string {
-  if (status === "completed") return "#089B00"
-  if (status === "error") return "#CB321C"
-  if (status === "running") return "#C78B05"
-  return "#8F8F8F"
+/** An image a tool returned, at its own aspect ratio. */
+export function ToolImage({ uri }: { uri: string }) {
+  const theme = useTheme()
+  const [ratio, setRatio] = useState(1)
+  return (
+    <Image
+      source={{ uri }}
+      onLoad={(event) => {
+        const source = event.nativeEvent.source
+        if (source?.width && source.height) setRatio(source.width / source.height)
+      }}
+      resizeMode="contain"
+      accessibilityLabel="Image from a tool"
+      style={{ height: ratio < 1 ? 320 : undefined, width: ratio < 1 ? undefined : "100%", aspectRatio: ratio, borderRadius: 14, marginTop: 6, backgroundColor: theme.borderWeaker, alignSelf: "flex-start" }}
+    />
+  )
 }
 
 // --- Tool-specific detail renderers ---
@@ -65,7 +74,7 @@ function BashDetail({ input, output, isDark }: { input: unknown; output: unknown
 function ReadDetail({ input, isDark }: { input: unknown; isDark: boolean }) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
-  const file = typeof input === "object" && input !== null ? (input as Record<string, unknown>).filePath : undefined
+  const file = typeof input === "object" && input !== null ? filePathOf(input as Record<string, unknown>) : undefined
   const offset = typeof input === "object" && input !== null ? (input as Record<string, unknown>).offset : undefined
   const limit = typeof input === "object" && input !== null ? (input as Record<string, unknown>).limit : undefined
   const range = offset || limit ? ` (${offset || 0}..${limit || "end"})` : ""
@@ -84,7 +93,7 @@ function ReadDetail({ input, isDark }: { input: unknown; isDark: boolean }) {
 function WriteDetail({ input, isDark }: { input: unknown; isDark: boolean }) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
-  const file = typeof input === "object" && input !== null ? (input as Record<string, unknown>).filePath : undefined
+  const file = typeof input === "object" && input !== null ? filePathOf(input as Record<string, unknown>) : undefined
   const content = typeof input === "object" && input !== null ? (input as Record<string, unknown>).content : undefined
   return (
     <View style={s.detailSection}>
@@ -107,7 +116,7 @@ function WriteDetail({ input, isDark }: { input: unknown; isDark: boolean }) {
 function EditDetail({ input, output, isDark }: { input: unknown; output: unknown; isDark: boolean }) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
-  const file = typeof input === "object" && input !== null ? (input as Record<string, unknown>).filePath : undefined
+  const file = typeof input === "object" && input !== null ? filePathOf(input as Record<string, unknown>) : undefined
   const old = typeof input === "object" && input !== null ? (input as Record<string, unknown>).oldString : undefined
   const replacement =
     typeof input === "object" && input !== null ? (input as Record<string, unknown>).newString : undefined
@@ -149,7 +158,7 @@ function EditDetail({ input, output, isDark }: { input: unknown; output: unknown
 function PatchDetail({ input, isDark }: { input: unknown; isDark: boolean }) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
-  const patch = typeof input === "object" && input !== null ? (input as Record<string, unknown>).patch : undefined
+  const patch = typeof input === "object" && input !== null ? ((input as Record<string, unknown>).patch ?? (input as Record<string, unknown>).patchText) : undefined
   return (
     <View style={s.detailSection}>
       {typeof patch === "string" && patch.length > 0 && (
@@ -197,7 +206,7 @@ function WebfetchDetail({ input, isDark }: { input: unknown; isDark: boolean }) 
   return (
     <View style={s.detailSection}>
       {typeof url === "string" && (
-        <Text style={[s.detailFile,  { color: "#1456F7" }]} selectable numberOfLines={3}>
+        <Text style={[s.detailFile,  { color: theme.interactive }]} selectable numberOfLines={3}>
           {url}
         </Text>
       )}
@@ -240,7 +249,7 @@ function TodoDetail({ input, isDark }: { input: unknown; isDark: boolean }) {
             <Ionicons
               name={done ? "checkbox" : "square-outline"}
               size={16}
-              color={done ? "#22c55e" : theme.textWeak}
+              color={done ? theme.success : theme.textWeak}
             />
             <Text style={[s.todoText,  done && s.todoDone]} numberOfLines={2}>
               {String(item.content || item.title || "")}
@@ -277,11 +286,13 @@ function GenericDetail({ input, output, isDark }: { input: unknown; output: unkn
 
 function ToolDetail({ tool, isDark }: { tool: Part; isDark: boolean }) {
   const name = tool.tool || ""
+  if (toolInfo(tool).kind === "device" || name === "execute") return <ScriptDetail tool={tool} />
   const input = tool.state?.input
   const output = tool.state?.output
 
   switch (name) {
     case "bash":
+    case "shell":
       return <BashDetail input={input} output={output} isDark={isDark} />
     case "read":
       return <ReadDetail input={input} isDark={isDark} />
@@ -300,6 +311,7 @@ function ToolDetail({ tool, isDark }: { tool: Part; isDark: boolean }) {
     case "websearch":
       return <WebfetchDetail input={input} isDark={isDark} />
     case "task":
+    case "subagent":
       return <TaskDetail input={input} isDark={isDark} />
     case "todowrite":
       return <TodoDetail input={input} isDark={isDark} />
@@ -308,13 +320,39 @@ function ToolDetail({ tool, isDark }: { tool: Part; isDark: boolean }) {
   }
 }
 
+/** 2.x `execute` scripts and device tools: what was asked, then what came back. */
+function ScriptDetail({ tool }: { tool: Part }) {
+  const theme = useTheme()
+  const s = useMemo(() => createStyles(theme), [theme])
+  const input = tool.state?.input
+  const code = typeof input === "object" && input !== null ? (input as Record<string, unknown>).code : undefined
+  const asked = typeof code === "string" ? code : JSON.stringify(input ?? {}, null, 2)
+  const output = tool.state?.output
+  return (
+    <View style={s.detailSection}>
+      <View style={s.codeBlock}>
+        <Text style={s.codePre} selectable numberOfLines={40}>
+          {asked}
+        </Text>
+      </View>
+      {typeof output === "string" && output && output !== "null" ? (
+        <View style={s.codeBlock}>
+          <Text style={s.codePre} selectable numberOfLines={80}>
+            {output}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  )
+}
+
 // --- Error display ---
 function ErrorBanner({ message, isDark }: { message: string; isDark: boolean }) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
   return (
     <View style={[s.errorBanner, ]}>
-      <Ionicons name="alert-circle" size={14} color="#CB321C" />
+      <Ionicons name="alert-circle" size={14} color={theme.error} />
       <Text style={s.errorText} numberOfLines={3} selectable>
         {message}
       </Text>
@@ -334,90 +372,74 @@ function duration(start?: number, end?: number): string | null {
 interface Props {
   tool: Part
   isDark: boolean
+  defaultExpanded?: boolean
 }
 
-export function ToolCallCard({ tool, isDark }: Props) {
+export function ToolCallCard({ tool, isDark, defaultExpanded = false }: Props) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
   const { t } = useTranslation()
-  const [expanded, setExpanded] = useState(false)
-  const icon = (tool.tool && TOOL_ICONS[tool.tool]) || "extension-puzzle-outline"
-  const status = tool.state?.status || "pending"
-  const color = statusColor(status)
-  const error = tool.state?.error?.message
+  const [expanded, setExpanded] = useState(defaultExpanded)
+  const info = toolInfo(tool)
+  const { status } = info
+  const error = toolError(tool)
   const elapsed = duration(tool.state?.time?.start, tool.state?.time?.end)
   const hasDetail = tool.state?.input !== undefined || tool.state?.output !== undefined || error
+  const title = info.target || t(`chat.tools.${info.kind}One`)
 
   const toggle = useCallback(() => {
     if (hasDetail) setExpanded((v) => !v)
   }, [hasDetail])
 
   return (
-    <TouchableOpacity
-      style={[
-        s.card,
-        
-        status === "error" && s.cardError,
-      ]}
-      onPress={toggle}
-      activeOpacity={hasDetail ? 0.7 : 1}
-    >
-      {/* Header row */}
-      <View style={s.header}>
-        <View style={s.headerLeft}>
-          <Ionicons name={icon as any} size={16} color={color} />
-          <Text style={[s.name, ]} numberOfLines={1}>
-            {tool.state?.title || tool.tool || t("chat.toolCallCard.fallbackTitle")}
-          </Text>
-          {elapsed && <Text style={[s.elapsed, ]}>{elapsed}</Text>}
-        </View>
-        <View style={s.headerRight}>
-          {status === "running" && <ActivityIndicator size="small" color={color} />}
-          {status === "completed" && <Ionicons name="checkmark-circle" size={16} color="#089B00" />}
-          {status === "error" && <Ionicons name="close-circle" size={16} color="#CB321C" />}
-          {hasDetail && (
-            <Ionicons
-              name={expanded ? "chevron-up" : "chevron-down"}
-              size={16}
-              color={theme.textWeak}
-            />
-          )}
-        </View>
-      </View>
+    <View style={[s.card, status === "error" && s.cardError]}>
+      <TouchableOpacity
+        onPress={toggle}
+        disabled={!hasDetail}
+        style={s.header}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`${t(`chat.tools.${info.kind}One`)}: ${title}`}
+      >
+        <Ionicons name={TOOL_KIND_ICONS[info.kind]} size={17} color={status === "error" ? theme.error : theme.textBase} />
+        <Text style={[s.name, info.kind === "run" && s.nameMono]} numberOfLines={1}>
+          {title}
+        </Text>
+        {elapsed && <Text style={s.elapsed}>{elapsed}</Text>}
+        {(status === "running" || status === "pending") && <ActivityIndicator size="small" color={theme.interactive} />}
+        {status === "error" && <Ionicons name="alert-circle" size={16} color={theme.error} />}
+        {hasDetail && <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={16} color={theme.textWeak} />}
+      </TouchableOpacity>
 
-      {/* Error banner */}
       {error && !expanded && <ErrorBanner message={error} isDark={isDark} />}
 
-      {/* Expanded detail */}
       {expanded && (
         <ScrollView style={s.detailScroll} nestedScrollEnabled showsVerticalScrollIndicator={false}>
           {error && <ErrorBanner message={error} isDark={isDark} />}
           <ToolDetail tool={tool} isDark={isDark} />
+          {toolImages(tool).map((uri, i) => (
+            <ToolImage key={i} uri={uri} />
+          ))}
         </ScrollView>
       )}
-    </TouchableOpacity>
+    </View>
   )
 }
 
 const createStyles = (t: Theme) => StyleSheet.create({
 card: {
     backgroundColor: t.surfaceRaised,
-    padding: 10,
-    borderRadius: 8,
-    marginTop: 8,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: t.borderWeaker,
+    paddingHorizontal: 12,
+    overflow: "hidden",
   },
-cardError: { borderColor: t.surfaceCritical },
-header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-headerLeft: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1 },
-headerRight: { flexDirection: "row", alignItems: "center", gap: 6 },
-name: { fontSize: 13, fontWeight: "500", color: t.textStrong, flex: 1 },
-elapsed: { fontSize: 11, color: t.textWeak },
+cardError: { borderColor: t.error },
+header: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
+name: { fontSize: 14, color: t.textStrong, flex: 1 },
+nameMono: { fontFamily: mono, fontSize: 13 },
+elapsed: { fontSize: 12, color: t.textWeak },
 errorBanner: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -428,8 +450,8 @@ errorBanner: {
     borderRadius: 6,
   },
 errorText: { fontSize: 12, color: t.error, flex: 1, lineHeight: 18 },
-detailScroll: { maxHeight: 300, marginTop: 8 },
-detailSection: { gap: 4 },
+detailScroll: { maxHeight: 320, marginBottom: 12 },
+detailSection: { gap: 8 },
 detailFile: {
     fontSize: 12,
     fontFamily: mono,
@@ -443,7 +465,7 @@ detailFile: {
 detailMeta: { fontSize: 12, color: t.textBase, lineHeight: 18 },
 codeBlock: {
     backgroundColor: t.background,
-    borderRadius: 6,
+    borderRadius: 10,
     padding: 10,
   },
 codePre: {

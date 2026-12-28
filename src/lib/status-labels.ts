@@ -11,7 +11,12 @@ export const TOOL_STATUS: Record<string, string> = {
   write: "Making edits...",
   apply_patch: "Making edits...",
   bash: "Running command...",
+  shell: "Running command...",
+  execute: "Running tools...",
+  skill: "Reading a skill...",
+  websearch: "Searching web...",
   task: "Delegating...",
+  subagent: "Delegating...",
   todowrite: "Planning...",
   todoread: "Planning...",
 }

@@ -320,7 +320,7 @@ export default function EditConnectionScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.deleteButton} onPress={handleDelete}>
-          <Ionicons name="trash-outline" size={20} color="#CB321C" />
+          <Ionicons name="trash-outline" size={20} color={theme.error} />
           <Text style={styles.deleteButtonText}>{t("connection.edit.deleteButton")}</Text>
         </TouchableOpacity>
       </View>

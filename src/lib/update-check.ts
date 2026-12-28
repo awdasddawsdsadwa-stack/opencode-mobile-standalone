@@ -29,6 +29,7 @@
 import { Platform } from "react-native"
 import AsyncStorage from "@react-native-async-storage/async-storage"
 import appJson from "../../app.json"
+import StandaloneRuntime from "../../modules/standalone-runtime"
 import {
   DISMISSED_KEY,
   resolveUpdate,
@@ -100,6 +101,9 @@ export async function checkForUpdate(options?: {
   ignoreDismissed?: boolean
 }): Promise<AvailableUpdate | null> {
   if (Platform.OS !== "android") return null
+  // The releases above are the upstream app's. It has the same package name but
+  // no engine in it, so "updating" would replace this app with a remote client.
+  if (StandaloneRuntime) return null
   const installerPackageName = await readInstallerPackageName()
   return resolveUpdate({
     storage,

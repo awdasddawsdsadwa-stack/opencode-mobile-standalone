@@ -23,9 +23,9 @@ export function ReasoningBlock({ text, isDark }: Props) {
       activeOpacity={0.7}
     >
       <View style={s.header}>
-        <Ionicons name="bulb-outline" size={14} color="#C78B05" />
+        <Ionicons name="bulb-outline" size={17} color={theme.textWeak} />
         <Text style={[s.label, ]}>{t("chat.reasoningBlock.label")}</Text>
-        <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={theme.textWeak} />
+        <Ionicons name={expanded ? "chevron-down" : "chevron-forward"} size={15} color={theme.textWeak} />
       </View>
       {expanded && (
         <Text style={[s.text, ]} selectable>
@@ -37,15 +37,16 @@ export function ReasoningBlock({ text, isDark }: Props) {
 }
 
 const createStyles = (t: Theme) => StyleSheet.create({
-block: {
-    backgroundColor: t.markdownCodeBg,
-    borderRadius: 8,
-    padding: 10,
+block: { marginVertical: 4 },
+header: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 36 },
+label: { fontSize: 14, color: t.textBase },
+text: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: t.textWeak,
+    paddingLeft: 14,
+    borderLeftWidth: 2,
+    borderLeftColor: t.borderWeak,
     marginBottom: 8,
-    borderWidth: 1,
-    borderColor: t.markdownCodeBg,
   },
-header: { flexDirection: "row", alignItems: "center", gap: 6 },
-label: { fontSize: 12, fontWeight: "600", color: t.warning, flex: 1 },
-text: { fontSize: 13, lineHeight: 20, color: t.warning, marginTop: 8 },
 })

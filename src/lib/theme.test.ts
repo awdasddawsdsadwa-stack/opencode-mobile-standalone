@@ -21,7 +21,7 @@ test("porcelain matches upstream preset values", () => {
 })
 
 test("all five upstream presets resolve with distinct identities", () => {
-  assert.deepEqual([...PRESET_IDS], ["porcelain", "linen", "signal", "hotline", "phosphor"])
+  assert.deepEqual([...PRESET_IDS], ["clay", "porcelain", "linen", "signal", "hotline", "phosphor"])
   assert.equal(getTheme(false, "linen").background, "#F6F2EA")
   assert.equal(getTheme(true, "linen").interactive, "#C4D08A")
   assert.equal(getTheme(false, "signal").background, "#FFFFFF")
@@ -38,9 +38,9 @@ test("all five upstream presets resolve with distinct identities", () => {
   }
 })
 
-test("default preset is porcelain and unknown ids fall back to it", () => {
-  assert.equal(getTheme(false), getTheme(false, "porcelain"))
-  assert.equal(getTheme(true, "bogus" as never), getTheme(true, "porcelain"))
+test("default preset is clay and unknown ids fall back to it", () => {
+  assert.equal(getTheme(false), getTheme(false, "clay"))
+  assert.equal(getTheme(true, "bogus" as never), getTheme(true, "clay"))
 })
 
 test("radius scale matches upstream OpenCodeRadius", () => {

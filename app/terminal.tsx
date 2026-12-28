@@ -9,35 +9,42 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from "react-native"
-import { Ionicons } from "@expo/vector-icons"
-import StandaloneRuntime from "../../modules/standalone-runtime"
-import { useStandalone } from "../../src/stores/standalone"
-import { useTheme } from "../../src/stores/theme"
-import type { Theme } from "../../src/lib/theme"
+import { IconButton } from "../src/components/ui"
+import { BUILT_IN_ID, useConnections } from "../src/stores/connections"
+import { useKeyboardInset } from "../src/components/chat/useKeyboardInset"
+import StandaloneRuntime from "../modules/standalone-runtime"
+import { useStandalone } from "../src/stores/standalone"
+import { useTheme } from "../src/stores/theme"
+import type { Theme } from "../src/lib/theme"
 
 const QUICK_KEYS = [
   { label: "Ctrl+C", value: "\u0003", isControl: true },
   { label: "Ctrl+D", value: "\u0004", isControl: true },
   { label: "ls -la", value: "ls -la", isControl: false },
   { label: "pwd", value: "pwd", isControl: false },
-  { label: "id", value: "id", isControl: false },
-  { label: "~/sdcard", value: "cd ~/sdcard && ls -la", isControl: false },
-  { label: "adbsh", value: 'adbsh "ls -la /sdcard/Android/data"', isControl: false },
+  { label: "sdcard", value: "cd ~/sdcard && ls", isControl: false },
+  { label: "providers", value: "opencode auth list", isControl: false },
 ] as const
 
 export default function TerminalTabScreen() {
   const theme = useTheme()
   const styles = useMemo(() => createStyles(theme), [theme])
-  const { adbStatus, workDir, refreshStatus } = useStandalone()
+  const adbStatus = useStandalone((s) => s.adbStatus)
+  const engineDir = useStandalone((s) => s.workDir)
+  const refreshStatus = useStandalone((s) => s.refreshStatus)
+  // Open where the assistant is working, so both look at the same files.
+  const projectDir = useConnections((s) => (s.activeConnection?.id === BUILT_IN_ID ? s.activeConnection.directory : undefined))
+  const workDir = projectDir ?? engineDir
 
   const [useAdb, setUseAdb] = useState(false)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
-  const [output, setOutput] = useState<string>("Ready. Starting shell...\n")
+  const [output, setOutput] = useState<string>("")
   const [input, setInput] = useState("")
   const [history, setHistory] = useState<string[]>([])
   const [historyIdx, setHistoryIdx] = useState(-1)
 
+  const { keyboardPadding, bottomPadding } = useKeyboardInset()
   const scrollRef = useRef<ScrollView>(null)
   const sessionIdRef = useRef<string | null>(null)
 
@@ -51,14 +58,14 @@ export default function TerminalTabScreen() {
   const startShell = useCallback(
     async (adbMode: boolean) => {
       if (!StandaloneRuntime) {
-        appendOutput("[error] Native StandaloneRuntime unavailable on this platform.\n")
+        appendOutput("The terminal works on Android only.\n")
         return
       }
       if (sessionIdRef.current) {
         await StandaloneRuntime.stopTerminalSession(sessionIdRef.current).catch(() => {})
         sessionIdRef.current = null
       }
-      setOutput(adbMode ? "[Connecting Device Shell (ADB uid 2000)...]\n" : "[App Sandbox Shell]\n")
+      setOutput(adbMode ? "Connecting to the phone shell...\n" : "")
       try {
         const id = await StandaloneRuntime.startTerminalSession(adbMode, workDir)
         sessionIdRef.current = id
@@ -110,9 +117,11 @@ export default function TerminalTabScreen() {
   }, [output])
 
   const sendLine = async (rawLine: string, isControl = false) => {
-    if (!StandaloneRuntime || !sessionIdRef.current) {
+    if (!StandaloneRuntime) return
+    if (!sessionIdRef.current || !running) {
+      if (isControl) return
       await startShell(useAdb)
-      return
+      if (!sessionIdRef.current) return
     }
     if (isControl) {
       await StandaloneRuntime.sendTerminalInput(sessionIdRef.current, rawLine)
@@ -142,9 +151,9 @@ export default function TerminalTabScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={Platform.OS === "android" ? 84 : 0}
+      style={[styles.container, Platform.OS === "android" && { paddingBottom: keyboardPadding }]}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={90}
     >
       <View style={styles.toolbar}>
         <View style={styles.modeGroup}>
@@ -152,26 +161,22 @@ export default function TerminalTabScreen() {
             style={[styles.modeBtn, !useAdb && styles.modeBtnActive]}
             onPress={() => void handleToggleMode(false)}
           >
-            <Text style={[styles.modeBtnText, !useAdb && styles.modeBtnTextActive]}>Sandbox</Text>
+            <Text style={[styles.modeBtnText, !useAdb && styles.modeBtnTextActive]}>App</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.modeBtn, useAdb && styles.modeBtnActive]}
             onPress={() => void handleToggleMode(true)}
           >
             <Text style={[styles.modeBtnText, useAdb && styles.modeBtnTextActive]}>
-              ADB {adbStatus.connected ? "uid 2000" : "(off)"}
+              {adbStatus.connected ? "Phone" : "Phone (off)"}
             </Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.actionsGroup}>
           <View style={[styles.dot, { backgroundColor: running ? theme.success : theme.warning }]} />
-          <TouchableOpacity style={styles.iconBtn} onPress={() => setOutput("")}>
-            <Ionicons name="trash-outline" size={18} color={theme.textWeak} />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => void startShell(useAdb)}>
-            <Ionicons name="refresh" size={18} color={theme.interactive} />
-          </TouchableOpacity>
+          <IconButton icon="trash-outline" size={19} label="Clear" onPress={() => setOutput("")} />
+          <IconButton icon="refresh" size={20} label="Restart shell" onPress={() => void startShell(useAdb)} />
         </View>
       </View>
 
@@ -211,22 +216,20 @@ export default function TerminalTabScreen() {
         ))}
       </ScrollView>
 
-      <View style={styles.inputBar}>
+      <View style={[styles.inputBar, { paddingBottom: bottomPadding }]}>
         <Text style={styles.promptChar}>$</Text>
         <TextInput
           style={styles.input}
           value={input}
           onChangeText={setInput}
-          placeholder={running ? "Type command or stdin..." : "Tap refresh to restart shell"}
+          placeholder={running ? "Type a command" : "Shell stopped. Run anything to restart it"}
           placeholderTextColor={theme.textWeaker}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="send"
           onSubmitEditing={() => void sendLine(input, false)}
         />
-        <TouchableOpacity style={styles.sendBtn} onPress={() => void sendLine(input, false)}>
-          <Ionicons name="return-down-back" size={18} color={theme.buttonPrimaryText} />
-        </TouchableOpacity>
+        <IconButton icon="arrow-up" size={20} filled label="Run" onPress={() => void sendLine(input, false)} />
       </View>
     </KeyboardAvoidingView>
   )
@@ -243,49 +246,48 @@ function createStyles(theme: Theme) {
       paddingVertical: 8,
       borderBottomWidth: 1,
       borderBottomColor: theme.borderWeak,
-      backgroundColor: theme.surface,
+      backgroundColor: theme.background,
     },
     modeGroup: { flexDirection: "row", gap: 6 },
     modeBtn: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 999,
+      minHeight: 36,
+      justifyContent: "center",
+      paddingHorizontal: 16,
+      borderRadius: 18,
       backgroundColor: theme.surfaceRaised,
       borderWidth: 1,
       borderColor: theme.borderWeak,
     },
     modeBtnActive: { backgroundColor: theme.buttonPrimary, borderColor: theme.buttonPrimary },
-    modeBtnText: { fontSize: 12, fontWeight: "600", color: theme.textWeak },
+    modeBtnText: { fontSize: 14, fontWeight: "600", color: theme.textWeak },
     modeBtnTextActive: { color: theme.buttonPrimaryText },
-    actionsGroup: { flexDirection: "row", alignItems: "center", gap: 10 },
-    dot: { width: 8, height: 8, borderRadius: 4 },
-    iconBtn: { padding: 4 },
-    outputScroll: { flex: 1, backgroundColor: theme.markdownCodeBg },
+    actionsGroup: { flexDirection: "row", alignItems: "center" },
+    dot: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
+    outputScroll: { flex: 1, backgroundColor: theme.background },
     outputContent: { padding: 12 },
-    outputText: { fontFamily: "monospace", fontSize: 12, lineHeight: 18, color: theme.textStrong },
+    outputText: { fontFamily: "monospace", fontSize: 13, lineHeight: 19, color: theme.textStrong },
     quickBar: {
-      maxHeight: 42,
-      backgroundColor: theme.surface,
-      borderTopWidth: 1,
-      borderTopColor: theme.borderWeak,
+      flexGrow: 0,
+      backgroundColor: theme.background,
     },
     quickBarContent: { paddingHorizontal: 8, paddingVertical: 6, gap: 6, alignItems: "center" },
     quickChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderRadius: 6,
+      minHeight: 36,
+      justifyContent: "center",
+      paddingHorizontal: 14,
+      borderRadius: 18,
       backgroundColor: theme.surfaceRaised,
       borderWidth: 1,
       borderColor: theme.borderWeak,
     },
-    quickChipText: { fontFamily: "monospace", fontSize: 11, fontWeight: "600", color: theme.textBase },
+    quickChipText: { fontFamily: "monospace", fontSize: 13, color: theme.textBase },
     inputBar: {
       flexDirection: "row",
       alignItems: "center",
       gap: 8,
       paddingHorizontal: 10,
       paddingVertical: 8,
-      backgroundColor: theme.surface,
+      backgroundColor: theme.background,
       borderTopWidth: 1,
       borderTopColor: theme.borderWeak,
     },
@@ -293,20 +295,15 @@ function createStyles(theme: Theme) {
     input: {
       flex: 1,
       fontFamily: "monospace",
-      fontSize: 13,
+      fontSize: 14,
       color: theme.textStrong,
       backgroundColor: theme.surfaceRaised,
       borderWidth: 1,
       borderColor: theme.borderWeak,
-      borderRadius: 8,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
-    },
-    sendBtn: {
-      backgroundColor: theme.buttonPrimary,
-      paddingHorizontal: 12,
+      borderRadius: 20,
+      minHeight: 42,
+      paddingHorizontal: 16,
       paddingVertical: 8,
-      borderRadius: 8,
     },
   })
 }

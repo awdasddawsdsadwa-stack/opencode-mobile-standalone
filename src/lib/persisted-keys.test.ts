@@ -36,7 +36,6 @@ const ALLOWED_PERSISTED_KEYS = new Map<string, string>([
   ["CONSENT_KEY", "telemetry consent decision"],
   ["CHATWOOT_SOURCE_KEY", "support contact id issued by Chatwoot"],
   ["STANDALONE_PREFS_KEY", "user's standalone settings (port, workDir, proxy prefs, server password)"],
-  ["INFINITE_SETTINGS_KEY", "user's proxy-rotation settings (URLs, flags, port, workDir)"],
 ])
 
 const SRC = path.join(import.meta.dirname, "..")

@@ -18,8 +18,8 @@ export function PermissionPrompt({ permission, isDark, onReply }: Props) {
   return (
     <View style={[s.card, ]}>
       <View style={s.header}>
-        <Ionicons name="shield-outline" size={18} color="#C78B05" />
-        <Text style={[s.title, isDark && s.textWhite]}>{t("chat.permissionPrompt.title")}</Text>
+        <Ionicons name="shield-outline" size={18} color={theme.warning} />
+        <Text style={[s.title]}>{t("chat.permissionPrompt.title")}</Text>
       </View>
       <Text style={[s.type, ]}>
         {permission.permission}: {permission.patterns.join(", ")}
@@ -29,7 +29,7 @@ export function PermissionPrompt({ permission, isDark, onReply }: Props) {
           <Text style={s.denyText}>{t("chat.permissionPrompt.deny")}</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[s.btn, s.always, ]} onPress={() => onReply("always")}>
-          <Text style={[s.alwaysText, isDark && s.textWhite]}>{t("chat.permissionPrompt.always")}</Text>
+          <Text style={[s.alwaysText]}>{t("chat.permissionPrompt.always")}</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[s.btn, s.allow, ]} onPress={() => onReply("once")}>
           <Text style={[s.allowText, ]}>{t("chat.permissionPrompt.allow")}</Text>
@@ -41,19 +41,19 @@ export function PermissionPrompt({ permission, isDark, onReply }: Props) {
 
 const createStyles = (t: Theme) => StyleSheet.create({
 card: {
-    margin: 12,
+    marginHorizontal: 12,
+    marginBottom: 8,
     padding: 16,
-    backgroundColor: t.markdownCodeBg,
-    borderRadius: 12,
+    backgroundColor: t.surfaceRaised,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: t.markdownCodeBg,
+    borderColor: t.warning,
   },
 header: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
-title: { fontSize: 15, fontWeight: "600", color: t.warning },
-textWhite: { color: t.buttonPrimaryText },
-type: { fontSize: 13, color: t.warning, marginBottom: 12 },
+title: { fontSize: 16, fontWeight: "600", color: t.textStrong },
+type: { fontSize: 14, lineHeight: 20, color: t.textBase, marginBottom: 14 },
 actions: { flexDirection: "row", gap: 8 },
-btn: { flex: 1, paddingVertical: 10, borderRadius: 8, alignItems: "center" },
+btn: { flex: 1, minHeight: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
 deny: { backgroundColor: t.surfaceCritical },
 denyText: { color: t.error, fontWeight: "600", fontSize: 14 },
 always: { backgroundColor: t.borderWeaker },

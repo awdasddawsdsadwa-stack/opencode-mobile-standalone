@@ -9,16 +9,26 @@ import StandaloneRuntime, {
   type RuntimeInfo,
   type McpConfigItem,
   type SkillItem,
+  type WorkspaceList,
+  type DevToolsStatus,
 } from "../../modules/standalone-runtime"
+import type { ServerApi } from "../lib/api-detect"
 import { DEFAULT_PROXY_LIST_URL, fetchProxyCandidates } from "../lib/infinite"
-import { useConnections } from "./connections"
+import { probeServer } from "../lib/sdk"
+import { BUILT_IN_ID, useConnections } from "./connections"
 
 const STANDALONE_PREFS_KEY = "opencode_standalone_prefs"
 export const STANDALONE_CONNECTION_URL = "http://127.0.0.1:4096"
 
+/** What the user needs to know about the engine on this phone. */
+export type EngineState = "unavailable" | "starting" | "ready" | "stopped" | "failed"
+
 interface StandalonePrefs {
   port: number
+  /** Folder the engine starts in. Empty means the app's own workspace. */
   workDir: string
+  /** Project the user last worked in on this phone. */
+  projectDir: string
   useAdbForServer: boolean
   infiniteEnabled: boolean
   infiniteProxyListUrl: string
@@ -30,6 +40,7 @@ interface StandalonePrefs {
 const DEFAULT_PREFS: StandalonePrefs = {
   port: 4096,
   workDir: "",
+  projectDir: "",
   useAdbForServer: false,
   infiniteEnabled: false,
   infiniteProxyListUrl: DEFAULT_PROXY_LIST_URL,
@@ -41,6 +52,9 @@ const DEFAULT_PREFS: StandalonePrefs = {
 interface StandaloneState extends StandalonePrefs {
   loaded: boolean
   booting: boolean
+  engine: EngineState
+  workspaces: WorkspaceList | null
+  devTools: DevToolsStatus | null
   runtimeInfo: RuntimeInfo | null
   serverStatus: LocalServerStatus | null
   serverLogs: string[]
@@ -58,10 +72,16 @@ interface StandaloneState extends StandalonePrefs {
   refreshStatus: () => Promise<void>
   updatePrefs: (patch: Partial<StandalonePrefs>) => Promise<void>
   markSetupCompleted: () => Promise<void>
-  ensureBuiltInServerRunning: () => Promise<boolean>
+  /** Start the engine if needed. Leaves an active remote server alone unless `activate` is set. */
+  ensureBuiltInServerRunning: (options?: { activate?: boolean }) => Promise<boolean>
   startServer: (proxyUrl?: string | null) => Promise<LocalServerStatus | null>
   stopServer: () => Promise<void>
   rotateProxyAndRestart: () => Promise<string | null>
+  loadWorkspaces: () => Promise<void>
+  /** Create a project folder and return its path. */
+  createProject: (name: string, shared: boolean) => Promise<string>
+  refreshDevTools: () => Promise<void>
+  installDevTools: () => Promise<void>
   startShizukuNotificationSetup: () => Promise<void>
   stopShizukuNotificationSetup: () => Promise<void>
   startAdbDiscovery: () => Promise<void>
@@ -77,34 +97,91 @@ interface StandaloneState extends StandalonePrefs {
   deleteSkill: (name: string) => Promise<void>
 }
 
-async function waitForHealth(port: number, timeoutMs = 15000): Promise<boolean> {
+type Startup = { ok: true; api: ServerApi } | { ok: false; reason: string }
+
+/**
+ * Wait until our server answers as opencode, with our password. Checking the
+ * response matters: 1.x answers 401 without credentials, and 2.x serves its web
+ * page for unknown routes, so "got a 200" would accept anything on the port.
+ */
+async function waitUntilReady(port: number, password: string, timeoutMs = 30_000): Promise<Startup> {
   const deadline = Date.now() + timeoutMs
-  let delayMs = 80
+  let delayMs = 100
   while (Date.now() < deadline) {
-    const controller = new AbortController()
-    const reqTimer = setTimeout(() => controller.abort(), 1000)
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/global/health`, { signal: controller.signal })
-      if (res.ok) return true
+      const { api } = await probeServer({ baseUrl: `http://127.0.0.1:${port}`, auth: { username: "opencode", password } })
+      return { ok: true, api }
     } catch {
-      // Server still booting
-    } finally {
-      clearTimeout(reqTimer)
+      // Not listening yet.
     }
+    // Don't sit out the timeout when the process is already gone for good.
+    const status = await StandaloneRuntime?.getServerStatus().catch(() => null)
+    if (status && !status.running && !status.restarting && status.lastError) return { ok: false, reason: status.lastError }
     await new Promise((r) => setTimeout(r, delayMs))
-    delayMs = Math.min(250, Math.round(delayMs * 1.4))
+    delayMs = Math.min(500, Math.round(delayMs * 1.5))
   }
-  return false
+  return { ok: false, reason: "The engine did not answer in time" }
 }
 
 function generateLocalPassword(): string {
   return Crypto.randomUUID().replace(/-/g, "")
 }
 
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+let startup: Promise<boolean> | null = null
+
+/** Start (or restart) the engine, wait until it answers, and connect the app to it. */
+async function launchEngine(restart: boolean, activate: boolean): Promise<boolean> {
+  const native = StandaloneRuntime
+  if (!native) return false
+  const { setState: set, getState: get } = useStandalone
+  // Coming back to a healthy engine is only a check; don't flash "starting".
+  const wasReady = !restart && get().engine === "ready"
+  set(wasReady ? { booting: true } : { booting: true, engine: "starting", error: null })
+  try {
+    if (!get().loaded) await get().load(true)
+    if (!get().serverPassword) await get().updatePrefs({ serverPassword: generateLocalPassword() })
+    const { port, workDir, projectDir, useAdbForServer, serverPassword, infiniteActiveProxy } = get()
+
+    const info = await native.getRuntimeInfo()
+    if (!info.binaryFound) {
+      // Not a failure to retry: this build has no engine for this processor.
+      set({ runtimeInfo: info, engine: "unavailable" })
+      return false
+    }
+    const current = await native.getServerStatus()
+    if (wasReady && !current.running) set({ engine: "starting" })
+    if (restart || !current.running) {
+      await native.startLocalServer(port, workDir, infiniteActiveProxy, useAdbForServer, serverPassword)
+    }
+    const result = await waitUntilReady(port, serverPassword)
+    await get().refreshStatus()
+    if (!result.ok) {
+      set({ engine: "failed", error: result.reason })
+      return false
+    }
+    set({ engine: "ready", error: null })
+    const { activeConnection, connectBuiltInLocal } = useConnections.getState()
+    if (activate || !activeConnection || activeConnection.id === BUILT_IN_ID) {
+      await connectBuiltInLocal(port, serverPassword, projectDir || workDir || undefined, result.api)
+    }
+    return true
+  } catch (e) {
+    set({ engine: "failed", error: messageOf(e) })
+    return false
+  } finally {
+    set({ booting: false })
+  }
+}
+
 export const useStandalone = create<StandaloneState>((set, get) => ({
   ...DEFAULT_PREFS,
   loaded: false,
   booting: false,
+  engine: StandaloneRuntime ? "starting" : "unavailable",
+  workspaces: null,
+  devTools: null,
   runtimeInfo: null,
   serverStatus: null,
   serverLogs: [],
@@ -138,15 +215,10 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
   },
 
   updatePrefs: async (patch) => {
-    const next: StandalonePrefs = {
-      port: patch.port ?? get().port,
-      workDir: patch.workDir ?? get().workDir,
-      useAdbForServer: patch.useAdbForServer ?? get().useAdbForServer,
-      infiniteEnabled: patch.infiniteEnabled ?? get().infiniteEnabled,
-      infiniteProxyListUrl: patch.infiniteProxyListUrl ?? get().infiniteProxyListUrl,
-      infiniteCustomProxies: patch.infiniteCustomProxies ?? get().infiniteCustomProxies,
-      setupCompleted: patch.setupCompleted ?? get().setupCompleted,
-      serverPassword: patch.serverPassword ?? get().serverPassword,
+    const current = get()
+    const next = { ...DEFAULT_PREFS }
+    for (const key of Object.keys(DEFAULT_PREFS) as Array<keyof StandalonePrefs>) {
+      Object.assign(next, { [key]: patch[key] ?? current[key] })
     }
     set(next)
     await SecureStore.setItemAsync(STANDALONE_PREFS_KEY, JSON.stringify(next))
@@ -166,65 +238,28 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
         StandaloneRuntime.getAdbStatus(),
         StandaloneRuntime.getAdbDiscoveryState(),
       ])
-      set({ runtimeInfo, serverStatus, serverLogs, adbStatus, adbDiscovery, error: null })
+      set({ runtimeInfo, serverStatus, serverLogs, adbStatus, adbDiscovery })
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) })
+      set({ error: messageOf(e) })
     }
   },
 
-  ensureBuiltInServerRunning: async () => {
-    if (!StandaloneRuntime) return false
-    if (get().booting) return false
-    set({ booting: true, error: null })
-    try {
-      if (!get().loaded) {
-        await get().load(true)
-      }
-      const { port, workDir, useAdbForServer, serverPassword, infiniteActiveProxy } = get()
-      const password = serverPassword || generateLocalPassword()
-      if (!serverPassword) {
-        await get().updatePrefs({ serverPassword: password })
-      }
-
-      const currentStatus = await StandaloneRuntime.getServerStatus()
-      if (!currentStatus.running) {
-        await StandaloneRuntime.startLocalServer(port, workDir, infiniteActiveProxy, useAdbForServer, password)
-      }
-
-      const healthy = await waitForHealth(port, 15000)
-      await get().refreshStatus()
-
-      if (healthy) {
-        const connState = useConnections.getState()
-        const hasRemoteActive =
-          connState.activeConnection && connState.activeConnection.id !== "__builtin_local__"
-        if (!hasRemoteActive) {
-          await connState.connectBuiltInLocal(port, password, workDir || undefined)
-        }
-      }
-      return healthy
-    } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) })
-      return false
-    } finally {
-      set({ booting: false })
-    }
+  ensureBuiltInServerRunning: ({ activate = false } = {}) => {
+    if (!StandaloneRuntime) return Promise.resolve(false)
+    // Several screens ask for this at launch; they all get the same attempt.
+    startup ??= launchEngine(false, activate).finally(() => {
+      startup = null
+    })
+    return startup
   },
 
   startServer: async (proxyUrl = null) => {
     if (!StandaloneRuntime) return null
-    set({ busy: true, error: null })
+    await startup
+    set({ busy: true, infiniteActiveProxy: proxyUrl })
     try {
-      const { port, workDir, useAdbForServer, serverPassword } = get()
-      const password = serverPassword || generateLocalPassword()
-      const status = await StandaloneRuntime.startLocalServer(port, workDir, proxyUrl, useAdbForServer, password)
-      await waitForHealth(port, 15000)
-      await get().refreshStatus()
-      await useConnections.getState().connectBuiltInLocal(port, password, workDir || undefined)
-      return status
-    } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) })
-      return null
+      await launchEngine(true, false)
+      return get().serverStatus
     } finally {
       set({ busy: false })
     }
@@ -235,9 +270,10 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
     set({ busy: true, error: null })
     try {
       await StandaloneRuntime.stopLocalServer()
+      set({ engine: "stopped" })
       await get().refreshStatus()
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) })
+      set({ error: messageOf(e) })
     } finally {
       set({ busy: false })
     }
@@ -262,8 +298,42 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
       await get().startServer(nextProxy)
       return nextProxy
     } catch (e) {
-      set({ infiniteLastEvent: e instanceof Error ? e.message : String(e) })
+      set({ infiniteLastEvent: messageOf(e) })
       return null
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  loadWorkspaces: async () => {
+    if (!StandaloneRuntime) return
+    try {
+      set({ workspaces: await StandaloneRuntime.listWorkspaces() })
+    } catch (e) {
+      set({ error: messageOf(e) })
+    }
+  },
+
+  createProject: async (name, shared) => {
+    if (!StandaloneRuntime) throw new Error("Only available on Android")
+    const path = await StandaloneRuntime.createWorkspace(name, shared)
+    await get().loadWorkspaces()
+    return path
+  },
+
+  refreshDevTools: async () => {
+    if (!StandaloneRuntime) return
+    set({ devTools: await StandaloneRuntime.getDevToolsStatus().catch(() => null) })
+  },
+
+  installDevTools: async () => {
+    if (!StandaloneRuntime) return
+    set({ busy: true, error: null })
+    try {
+      set({ devTools: await StandaloneRuntime.installDevTools() })
+    } catch (e) {
+      set({ error: messageOf(e) })
+      throw e
     } finally {
       set({ busy: false })
     }
@@ -305,7 +375,7 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
       await get().refreshStatus()
       return ok
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) })
+      set({ error: messageOf(e) })
       return false
     } finally {
       set({ busy: false })
@@ -322,7 +392,7 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
       set({ adbStatus })
       return adbStatus
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const msg = messageOf(e)
       set({ error: msg })
       return { connected: false, host: null, port: null, uid: null, lastError: msg }
     } finally {
@@ -342,7 +412,7 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
       const res = await StandaloneRuntime.getMcpsAndSkills()
       set({ mcps: res.mcps, skills: res.skills })
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) })
+      set({ error: messageOf(e) })
     }
   },
 
@@ -377,3 +447,11 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
     return StandaloneRuntime.execCommand(command, get().workDir, useAdb)
   },
 }))
+
+// Remember which project is open on this phone, so the next launch starts there.
+useConnections.subscribe(({ activeConnection }, previous) => {
+  if (activeConnection?.id !== BUILT_IN_ID || previous.activeConnection?.id !== BUILT_IN_ID) return
+  const directory = activeConnection.directory ?? ""
+  if (directory === (previous.activeConnection.directory ?? "")) return
+  void useStandalone.getState().updatePrefs({ projectDir: directory }).catch(() => {})
+})

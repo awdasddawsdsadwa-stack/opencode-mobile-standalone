@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from "react"
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition"
+import { deviceLocaleTags } from "./i18n/config"
 import { isBenignSpeechError } from "./speech-errors"
 
 interface SpeechState {
@@ -19,8 +20,12 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
   const [transcript, setTranscript] = useState("")
   const [error, setError] = useState<string | null>(null)
   const pending = useRef("")
+  // The events below are app-wide, and more than one composer can be mounted
+  // (home stays under an open chat). Only the one that started listens.
+  const mine = useRef(false)
 
   useSpeechRecognitionEvent("start", () => {
+    if (!mine.current) return
     setListening(true)
     setError(null)
     setTranscript("")
@@ -28,6 +33,8 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
   })
 
   useSpeechRecognitionEvent("end", () => {
+    if (!mine.current) return
+    mine.current = false
     setListening(false)
     // Deliver final transcript
     if (pending.current.trim()) {
@@ -38,12 +45,14 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
   })
 
   useSpeechRecognitionEvent("result", (event) => {
+    if (!mine.current) return
     const text = event.results[0]?.transcript || ""
     pending.current = text
     setTranscript(text)
   })
 
   useSpeechRecognitionEvent("error", (event) => {
+    if (!mine.current) return
     // "no-speech" and "aborted" aren't failures — see src/lib/speech-errors.ts.
     // These events are module-global: another screen's cleanup abort() lands
     // here too, and alerting on it blamed voice input the user never used.
@@ -61,8 +70,9 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
       setError("Microphone permission denied")
       return
     }
+    mine.current = true
     ExpoSpeechRecognitionModule.start({
-      lang: "en-US",
+      lang: deviceLocaleTags()[0] ?? "en-US",
       interimResults: true,
       continuous: true,
     })

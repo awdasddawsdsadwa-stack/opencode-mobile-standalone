@@ -31,7 +31,7 @@ export function StatusIndicator({ sessionID, isDark }: Props) {
 
   return (
     <View style={[s.bar, ]}>
-      <ActivityIndicator size="small" color="#1456F7" />
+      <ActivityIndicator size="small" color={theme.interactive} />
       <Text style={[s.text, ]}>{label}</Text>
     </View>
   )
@@ -42,11 +42,8 @@ bar: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
     paddingVertical: 8,
-    backgroundColor: t.surfaceInteractiveWeak,
-    borderTopWidth: 1,
-    borderTopColor: t.borderWeak,
   },
-text: { fontSize: 13, color: t.interactive, fontWeight: "500" },
+text: { fontSize: 14, color: t.textBase },
 })
