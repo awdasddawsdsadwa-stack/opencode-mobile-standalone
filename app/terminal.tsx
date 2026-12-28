@@ -44,7 +44,7 @@ export default function TerminalTabScreen() {
   const [history, setHistory] = useState<string[]>([])
   const [historyIdx, setHistoryIdx] = useState(-1)
 
-  const { keyboardPadding, bottomPadding } = useKeyboardInset()
+  const { bottomPadding } = useKeyboardInset()
   const scrollRef = useRef<ScrollView>(null)
   const sessionIdRef = useRef<string | null>(null)
 
@@ -151,7 +151,7 @@ export default function TerminalTabScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={[styles.container, Platform.OS === "android" && { paddingBottom: keyboardPadding }]}
+      style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       keyboardVerticalOffset={90}
     >

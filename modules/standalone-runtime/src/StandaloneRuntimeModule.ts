@@ -41,6 +41,9 @@ export interface AdbStatus {
   host: string | null
   port: number | null
   uid: string | null
+  /** Tools run in their own process, so they work while the app is paused. */
+  background?: boolean
+  paired?: boolean
   lastError: string | null
 }
 
@@ -111,6 +114,11 @@ interface StandaloneRuntimeNative {
   pairAdb(host: string, port: number, pairingCode: string): Promise<boolean>
   connectAdb(host: string, port: number): Promise<AdbStatus>
   disconnectAdb(): Promise<boolean>
+  /** Switch phone access on again without pairing, if this phone was paired before. */
+  turnOnPhoneAccess(): Promise<AdbStatus>
+  isBackgroundAllowed(): Promise<boolean>
+  requestBackground(): Promise<boolean>
+  openAppSettings(): Promise<boolean>
   getAdbStatus(): Promise<AdbStatus>
   pushFileAdb(localPath: string, remotePath: string): Promise<boolean>
   pullFileAdb(remotePath: string, localPath: string): Promise<boolean>

@@ -17,6 +17,7 @@ export default function PhoneAccessScreen() {
   const [waiting, setWaiting] = useState(false)
   const [manual, setManual] = useState(false)
   const [installing, setInstalling] = useState(false)
+  const [turningOn, setTurningOn] = useState(false)
   const [host, setHost] = useState("127.0.0.1")
   const [port, setPort] = useState("")
   const [code, setCode] = useState("")
@@ -69,6 +70,17 @@ export default function PhoneAccessScreen() {
     }
   }
 
+  const turnOn = async () => {
+    setTurningOn(true)
+    try {
+      if (!(await useStandalone.getState().turnOnPhoneAccess())) {
+        Alert.alert("Turn on Wireless debugging first", "It is in Developer options. Android switches it off after a restart or when you change Wi-Fi.")
+      }
+    } finally {
+      setTurningOn(false)
+    }
+  }
+
   const install = async () => {
     setInstalling(true)
     try {
@@ -82,11 +94,11 @@ export default function PhoneAccessScreen() {
 
   return (
     <ScrollView style={{ backgroundColor: theme.background }} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]} keyboardShouldPersistTaps="handled">
-      <Section footer="Off by default. When it is on, the assistant can list and open apps, read logs, take screenshots, and reach files other apps saved on this phone. It can't read other apps' private data.">
+      <Section footer="Off by default. When it is on, the assistant can list and open apps, read logs, take screenshots, and reach files other apps saved on this phone. It can't read other apps' private data. Turning it on also lets this app run in the background.">
         <Row
           icon="phone-portrait-outline"
           title={adb.connected ? "Phone access is on" : "Phone access is off"}
-          subtitle={adb.connected ? "The assistant can use this phone" : (adb.lastError ?? "Pair Wireless debugging to turn it on")}
+          subtitle={adb.connected ? (adb.background ? "Works while you use other apps, until the phone restarts" : "Works while this app is open") : (adb.lastError ?? "Pair Wireless debugging to turn it on")}
           right={<StatusDot state={adb.connected ? "ok" : waiting ? "busy" : "off"} />}
         />
       </Section>
@@ -109,6 +121,7 @@ export default function PhoneAccessScreen() {
               void startShizukuNotificationSetup()
             }}
           />
+          {adb.paired ? <Button title="Already paired? Turn on" busy={turningOn} onPress={() => void turnOn()} testID="phone-access-on" /> : null}
         </>
       )}
 

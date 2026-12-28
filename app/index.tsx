@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router"
 import { Ionicons } from "@expo/vector-icons"
-import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTranslation } from "react-i18next"
 import type BottomSheet from "@gorhom/bottom-sheet"
 import { BUILTIN_COMMANDS, Composer, ComposerPickers, DirectoryBrowserSheet, useComposerSheets, useKeyboardInset, type Attachment } from "../src/components/chat"
@@ -31,9 +30,8 @@ export default function HomeScreen() {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
   const { t } = useTranslation()
-  const insets = useSafeAreaInsets()
   const params = useLocalSearchParams<{ prompt?: string }>()
-  const { maxInputHeight, keyboardPadding, bottomPadding } = useKeyboardInset()
+  const { maxInputHeight, bottomPadding } = useKeyboardInset()
   const sheets = useComposerSheets()
   const browserRef = useRef<BottomSheet>(null)
 
@@ -54,6 +52,8 @@ export default function HomeScreen() {
   const providers = useCatalog((c) => c.providers)
   const engine = useStandalone((c) => c.engine)
   const engineError = useStandalone((c) => c.error)
+  const backgroundAllowed = useStandalone((c) => c.backgroundAllowed)
+  const backgroundAsked = useStandalone((c) => c.backgroundAsked)
   const authError = useEvents((c) => c.authError)
 
   const onPhone = !connection || connection.id === BUILT_IN_ID
@@ -118,9 +118,9 @@ export default function HomeScreen() {
   return (
     <>
       <KeyboardAvoidingView
-        style={[s.screen, Platform.OS === "android" && { paddingBottom: keyboardPadding }]}
+        style={s.screen}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={keyboardVerticalOffset(Platform.OS, insets.top)}
+        keyboardVerticalOffset={keyboardVerticalOffset(Platform.OS)}
       >
         <ScrollView style={s.fill} contentContainerStyle={s.center} keyboardShouldPersistTaps="handled">
           <Text style={s.greeting} accessibilityRole="header">
@@ -160,6 +160,14 @@ export default function HomeScreen() {
             <View style={s.problem}>
               <Notice kind="info">{t("home.noModels")}</Notice>
               <Button kind="primary" title={t("home.addProvider")} icon="key-outline" onPress={() => router.push("/providers")} />
+            </View>
+          ) : onPhone && backgroundAllowed === false && !backgroundAsked ? (
+            <View style={s.problem}>
+              <Notice kind="info">{t("background.prompt")}</Notice>
+              <View style={s.problemActions}>
+                <Button kind="primary" title={t("background.allow")} onPress={() => void useStandalone.getState().requestBackground()} testID="allow-background" />
+                <Button title={t("background.notNow")} onPress={() => void useStandalone.getState().updatePrefs({ backgroundAsked: true })} />
+              </View>
             </View>
           ) : empty ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.suggestions} contentContainerStyle={s.suggestionsContent} keyboardShouldPersistTaps="handled">

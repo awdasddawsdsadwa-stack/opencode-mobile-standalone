@@ -1,54 +1,34 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import {
-  IOS_KEYBOARD_VERTICAL_OFFSET,
-  jsKeyboardPaddingApplies,
-  keyboardPadding,
-  keyboardVerticalOffset,
-} from "./keyboard-offset.ts"
+import { readFileSync } from "node:fs"
+import { composerBottomPadding, IOS_KEYBOARD_VERTICAL_OFFSET, keyboardVerticalOffset } from "./keyboard-offset.ts"
 
-test("Android uses the IME-reported height as bottom padding", () => {
-  assert.equal(keyboardPadding("android", 351.28), 351.28)
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8")
+
+test("only iOS uses KeyboardAvoidingView's offset", () => {
+  assert.equal(keyboardVerticalOffset("ios"), IOS_KEYBOARD_VERTICAL_OFFSET)
+  assert.equal(keyboardVerticalOffset("android"), 0)
 })
 
-test("Android hide and invalid metrics produce zero padding", () => {
-  assert.equal(keyboardPadding("android", 0), 0)
-  assert.equal(keyboardPadding("android", -20), 0)
+test("the composer clears the navigation bar, and sits close to an open keyboard", () => {
+  assert.equal(composerBottomPadding(false, 48), 58)
+  assert.equal(composerBottomPadding(false, 0), 10)
+  assert.equal(composerBottomPadding(true, 48), 8)
 })
 
-test("iOS does not receive Android's explicit keyboard padding", () => {
-  assert.equal(keyboardPadding("ios", 351.28), 0)
+test("Android makes room for the keyboard natively on every version, and nothing in JS adds to it", () => {
+  for (const file of ["android/app/src/main/java/cc/agentlabs/opencode/MainActivity.kt", "plugins/withKeyboardInsets.js"]) {
+    const source = read(file)
+    assert.match(source, /setOnApplyWindowInsetsListener/)
+    assert.match(source, /Type\.ime\(\)/)
+    assert.doesNotMatch(source, /VANILLA_ICE_CREAM/, `${file} must not limit this to some versions`)
+  }
+  for (const screen of ["app/index.tsx", "app/session/[id].tsx", "app/terminal.tsx"]) {
+    assert.doesNotMatch(read(screen), /keyboardPadding|endCoordinates/, screen)
+  }
 })
 
-test("iOS keeps its existing empirical offset", () => {
-  assert.equal(keyboardVerticalOffset("ios", 0), IOS_KEYBOARD_VERTICAL_OFFSET)
-  assert.equal(keyboardVerticalOffset("ios", 61.29), IOS_KEYBOARD_VERTICAL_OFFSET)
-})
-
-test("Android does not use KeyboardAvoidingView's vertical offset", () => {
-  assert.equal(keyboardVerticalOffset("android", 61.293), 0)
-})
-
-test("Pixel 11 Pro measurement maps directly to the required padding", () => {
-  const keyboardHeight = 1168 / (1280 / 393)
-  assert.equal(keyboardPadding("android", keyboardHeight), keyboardHeight)
-})
-
-test("JS padding applies on Android below API 35", () => {
-  assert.equal(jsKeyboardPaddingApplies("android", 33), true)
-  assert.equal(jsKeyboardPaddingApplies("android", 34), true)
-})
-
-test("JS padding stays off where the native IME-insets listener runs (API 35+)", () => {
-  assert.equal(jsKeyboardPaddingApplies("android", 35), false)
-  assert.equal(jsKeyboardPaddingApplies("android", 36), false)
-})
-
-test("JS padding never applies on iOS", () => {
-  assert.equal(jsKeyboardPaddingApplies("ios", 17), false)
-  assert.equal(jsKeyboardPaddingApplies("ios", "17.0"), false)
-})
-
-test("JS padding stays off when the API level is not a number", () => {
-  assert.equal(jsKeyboardPaddingApplies("android", "35"), false)
+test("no form sits in a separate Android window, where the keyboard would cover it", () => {
+  // A <Modal> is its own window and never gets MainActivity's keyboard padding.
+  assert.doesNotMatch(read("src/components/ui.tsx"), /\bModal\b/)
 })

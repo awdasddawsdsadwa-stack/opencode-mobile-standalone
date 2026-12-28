@@ -4,6 +4,7 @@ import { StatusBar } from "expo-status-bar"
 import { useColorScheme, useWindowDimensions, View, ActivityIndicator, AppState, BackHandler } from "react-native"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
+import { PortalProvider } from "@gorhom/portal"
 import { Drawer } from "react-native-drawer-layout"
 import { MenuButton } from "../src/components/shell/MenuButton"
 import { Sidebar } from "../src/components/shell/Sidebar"
@@ -226,6 +227,7 @@ function RootLayout() {
             {standaloneLoaded && !setupCompleted ? (
               <SetupScreen />
             ) : (
+            <PortalProvider>
             <Drawer
               open={sidebarOpen}
               onOpen={() => setSidebarOpen(true)}
@@ -291,6 +293,7 @@ function RootLayout() {
               />
             </Stack>
             </Drawer>
+            </PortalProvider>
             )}
               <StatusBar style={isDark ? "light" : "dark"} />
             </AuthGate>

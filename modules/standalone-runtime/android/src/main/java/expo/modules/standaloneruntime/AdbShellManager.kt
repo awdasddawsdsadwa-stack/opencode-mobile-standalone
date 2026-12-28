@@ -7,6 +7,7 @@ import android.os.Build
 import com.flyfishxu.kadb.Kadb
 import com.flyfishxu.kadb.shell.AdbShellStream
 import com.flyfishxu.kadb.cert.KadbCert
+import org.json.JSONObject
 import java.io.File
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -148,13 +149,83 @@ object AdbShellManager : DeviceShell {
     address.isLoopbackAddress || NetworkInterface.getByInetAddress(address) != null
   }.getOrDefault(false)
 
-  /** Remember the app context and reconnect in the background if the user paired before. */
-  fun init(context: Context) {
+  /** Remember the app context and get phone access going again if the user had it on. */
+  fun init(context: Context, bridgeToken: String? = null) {
     appContext = context.applicationContext
-    if (pairedMarker(context).exists()) execPool.execute { runCatching { ensureConnected() } }
+    if (bridgeToken != null) token = bridgeToken
+    if (pairedMarker(context).exists() && !offMarker(context).exists()) execPool.execute { runCatching { ensureConnected() } }
   }
 
   private fun pairedMarker(context: Context) = File(context.applicationContext.filesDir, "adb_keys/paired")
+  /** The user switched phone access off. Without this the next tool call would switch it back on. */
+  private fun offMarker(context: Context) = File(context.applicationContext.filesDir, "adb_keys/off")
+  private fun switchedOff() = appContext?.let { offMarker(it).exists() } == true
+
+  // --- Shell helper ---
+
+  @Volatile private var token: String? = null
+  @Volatile private var helper: JSONObject? = null
+  @Volatile private var helperCheckedAt = 0L
+  private val launchLock = Any()
+
+  /** The running helper, checked at most every two seconds. */
+  private fun helper(maxAgeMs: Long = 2_000): JSONObject? {
+    val key = token ?: return null
+    if (System.currentTimeMillis() - helperCheckedAt > maxAgeMs) {
+      helper = ShellHelper.ping(key)
+      helperCheckedAt = System.currentTimeMillis()
+    }
+    return helper
+  }
+
+  /**
+   * Move the phone tools into the helper, if adb is up and the helper is
+   * missing or from an older version of the app. Falls back to serving them
+   * from the app when it can't be started.
+   */
+  fun startHelper() {
+    val ctx = appContext ?: return
+    val key = token ?: return
+    synchronized(launchLock) {
+      val pkg = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+      val version = "${pkg.versionName}-${pkg.lastUpdateTime}"
+      val running = helper(0)
+      if (running?.optString("version") == version || !adbConnected()) return
+      runCatching { adbExec(ShellHelper.launchCommand(ctx.applicationInfo.sourceDir, ctx.packageName, key, version), 15) }
+        .onFailure { OpenCodeServerService.appendLog("[phone] Could not start the helper: ${it.message}") }
+      // Starting a runtime takes a second on a fast phone and many on a slow one.
+      val deadline = System.currentTimeMillis() + 60_000
+      while (System.currentTimeMillis() < deadline) {
+        if (helper(0)?.optString("version") == version) {
+          OpenCodeServerService.appendLog("[phone] Tools run in their own process, so they keep working while you use other apps")
+          allowBackground(ctx)
+          return
+        }
+        Thread.sleep(500)
+      }
+      OpenCodeServerService.appendLog("[phone] The helper did not start; tools stay inside the app and may pause with it")
+    }
+  }
+
+  /** Ask Android, as the shell user, not to restrict this app in the background. Affects only this app. */
+  private fun allowBackground(ctx: Context) {
+    val pkg = ctx.packageName
+    runCatching {
+      exec(
+        "dumpsys deviceidle whitelist +$pkg; cmd appops set $pkg RUN_IN_BACKGROUND allow; " +
+          "cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket $pkg active",
+        20,
+      )
+    }
+  }
+
+  /** Switch phone access on again after [disconnect], if this phone is still paired. */
+  fun turnOn(): Map<String, Any?> {
+    appContext?.let { offMarker(it).delete() }
+    lastLookupAt = 0
+    ensureConnected()
+    return getStatus()
+  }
 
   fun stopDiscovery(): Boolean {
     synchronized(lock) {
@@ -207,7 +278,11 @@ object AdbShellManager : DeviceShell {
         lastHost = connectedHost
         lastPort = connectedPort
         cachedUid = idRes.output.trim().ifBlank { "uid=2000(shell)" }
-        appContext?.let { ctx -> runCatching { pairedMarker(ctx).createNewFile() } }
+        appContext?.let { ctx ->
+          runCatching { pairedMarker(ctx).createNewFile() }
+          offMarker(ctx).delete()
+        }
+        execPool.execute { runCatching { startHelper() } }
       } catch (t: Throwable) {
         kadb = null
         connectedHost = null
@@ -220,6 +295,13 @@ object AdbShellManager : DeviceShell {
   }
 
   fun disconnect(): Boolean {
+    appContext?.let { ctx -> runCatching { offMarker(ctx).apply { parentFile?.mkdirs() }.createNewFile() } }
+    token?.let { key ->
+      ShellHelper.shutdown(key)
+      helper = null
+      // The tools still need to answer, if only to say that phone access is off.
+      execPool.execute { Thread.sleep(500); AdbShellBridgeServer.start(key) }
+    }
     synchronized(lock) {
       runCatching { kadb?.close() }
       kadb = null
@@ -230,10 +312,17 @@ object AdbShellManager : DeviceShell {
     }
   }
 
-  override fun ensureConnected(): Boolean {
-    if (isConnected()) return true
+  override fun ensureConnected(): Boolean = helper() != null || ensureAdb()
+
+  /** A live adb connection, which only starting the helper and the phone terminal need. */
+  private fun ensureAdb(): Boolean {
+    if (adbConnected()) return true
+    if (switchedOff()) {
+      lastError = "Phone access is switched off in Settings."
+      return false
+    }
     synchronized(reconnectLock) {
-      if (isConnected()) return true
+      if (adbConnected()) return true
       val h = lastHost
       val p = lastPort
       if (h != null && p != null && connect(h, p)["connected"] == true) return true
@@ -269,14 +358,17 @@ object AdbShellManager : DeviceShell {
     return false
   }
 
-  fun isConnected(): Boolean {
+  fun isConnected(): Boolean = helper() != null || adbConnected()
+
+  private fun adbConnected(): Boolean {
     val client = kadb ?: return false
     return runCatching { client.connectionCheck() }.getOrDefault(false)
   }
 
   fun getStatus(): Map<String, Any?> {
-    val alive = isConnected()
-    if (!alive && kadb != null) {
+    val running = helper()
+    val adb = adbConnected()
+    if (!adb && kadb != null) {
       synchronized(lock) {
         runCatching { kadb?.close() }
         kadb = null
@@ -284,16 +376,19 @@ object AdbShellManager : DeviceShell {
       }
     }
     return mapOf(
-      "connected" to alive,
-      "host" to if (alive) connectedHost else null,
-      "port" to if (alive) connectedPort else null,
-      "uid" to if (alive) cachedUid else null,
-      "lastError" to lastError
+      "connected" to (adb || running != null),
+      "host" to if (adb) connectedHost else null,
+      "port" to if (adb) connectedPort else null,
+      "uid" to (running?.optString("uid") ?: if (adb) cachedUid else null),
+      // Tools survive the app being paused only when this is true.
+      "background" to (running != null),
+      "paired" to (appContext?.let { pairedMarker(it).exists() } == true),
+      "lastError" to if (adb || running != null) null else lastError
     )
   }
 
   fun openShellStream(): AdbShellStream {
-    if (!ensureConnected()) {
+    if (!ensureAdb()) {
       throw IllegalStateException("Phone access is not connected")
     }
     val client = kadb ?: throw IllegalStateException("Phone access is not connected")
@@ -308,6 +403,11 @@ object AdbShellManager : DeviceShell {
    * connection that died mid-command.
    */
   override fun exec(command: String, timeoutSec: Int): ShellResult {
+    val key = token
+    return if (key != null && helper() != null) ShellHelper.exec(key, command, timeoutSec) else adbExec(command, timeoutSec)
+  }
+
+  private fun adbExec(command: String, timeoutSec: Int): ShellResult {
     val client = kadb ?: throw IllegalStateException("Phone access is not connected")
     val wrapped = "timeout -k 2 $timeoutSec sh -c ${DeviceTools.quote(command)}"
     val started = System.nanoTime()
@@ -327,6 +427,11 @@ object AdbShellManager : DeviceShell {
   }
 
   override fun push(bytes: ByteArray, remotePath: String) {
+    val key = token
+    if (key != null && helper() != null) {
+      ShellHelper.writeText(key, remotePath, bytes.toString(Charsets.UTF_8))
+      return
+    }
     val client = kadb ?: throw IllegalStateException("Phone access is not connected")
     client.push(okio.Buffer().write(bytes), remotePath, 420 /* 0644 */, System.currentTimeMillis())
   }

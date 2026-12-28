@@ -36,7 +36,7 @@ export function TelemetryConsentModal({ visible, onAllow, onDecline }: Props) {
         <View style={[styles.card, ]} testID="telemetry-consent-card">
           {/* Icon */}
           <View style={[styles.iconWrap, ]}>
-            <Ionicons name="bug-outline" size={40} color="#1456F7" />
+            <Ionicons name="bug-outline" size={40} color={theme.interactive} />
           </View>
 
           {/* Title */}
@@ -126,7 +126,7 @@ function BulletRow({
       <Ionicons
         name={icon}
         size={18}
-        color={positive ? "#089B00" : "#CB321C"}
+        color={positive ? theme.success : theme.error}
         style={styles.bulletIcon}
       />
       <Text style={[styles.bulletText, ]}>{text}</Text>
@@ -173,7 +173,7 @@ title: {
   },
 body: {
     fontSize: 15,
-    color: "#374151",
+    color: t.textBase,
     textAlign: "center",
     lineHeight: 22,
     marginBottom: 20,
@@ -193,7 +193,7 @@ bulletIcon: {
   },
 bulletText: {
     fontSize: 14,
-    color: "#374151",
+    color: t.textBase,
     flex: 1,
     lineHeight: 20,
   },
@@ -220,7 +220,7 @@ btnDecline: {
     backgroundColor: t.borderWeaker,
   },
 btnDeclineText: {
-    color: "#374151",
+    color: t.textBase,
     fontWeight: "600",
     fontSize: 16,
   },
@@ -234,7 +234,7 @@ btnAllowText: {
   },
 footnote: {
     fontSize: 12,
-    color: "#9ca3af",
+    color: t.textWeak,
     textAlign: "center",
   },
 })

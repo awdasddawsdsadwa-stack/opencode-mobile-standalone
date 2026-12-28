@@ -636,5 +636,15 @@
     "needsBrowser": "Sign in from the terminal: opencode auth login",
     "failed": "That didn't work",
     "waiting": "Waiting for the engine…"
+  },
+  "background": {
+    "title": "Keep working in the background",
+    "prompt": "Android may pause the assistant when you open another app. Allow it to keep running?",
+    "allow": "Allow",
+    "notNow": "Not now",
+    "allowed": "Allowed",
+    "notAllowed": "Android may pause it when you switch apps",
+    "maker": "Phone maker settings",
+    "makerHint": "If it still stops, open this and look for Auto-start or Battery, then choose no restrictions"
   }
 }

@@ -1,7 +1,8 @@
-import { useMemo, type ReactNode } from "react"
+import { useEffect, useMemo, type ReactNode } from "react"
 import {
   ActivityIndicator,
-  Modal,
+  BackHandler,
+  Keyboard,
   Pressable,
   StyleSheet,
   Switch,
@@ -11,9 +12,11 @@ import {
   type TextInputProps,
 } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
-import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { Portal } from "@gorhom/portal"
+import Animated, { FadeIn, SlideInDown } from "react-native-reanimated"
 import type { Theme } from "../lib/theme"
 import { useTheme } from "../stores/theme"
+import { useKeyboardInset } from "./chat/useKeyboardInset"
 
 // Shared building blocks for the app's own screens. One place for spacing,
 // touch targets (44pt) and pressed states.
@@ -252,7 +255,11 @@ export function StatusDot({ state }: { state: "ok" | "busy" | "bad" | "off" }) {
   return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />
 }
 
-/** Card that slides up from the bottom, for short menus and small forms. */
+/**
+ * Card that slides up from the bottom, for short menus and small forms.
+ * Drawn in the app's own window through a portal: a native modal window gets
+ * no keyboard padding, so the keyboard would cover its text field.
+ */
 export function BottomCard({
   visible,
   onClose,
@@ -265,12 +272,30 @@ export function BottomCard({
   children: ReactNode
 }) {
   const { s } = useStyles()
-  const insets = useSafeAreaInsets()
+  const { bottomPadding } = useKeyboardInset()
+
+  useEffect(() => {
+    if (!visible) return
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      onClose()
+      return true
+    })
+    return () => sub.remove()
+  }, [visible, onClose])
+
+  if (!visible) return null
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <View style={s.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
-        <View style={[s.bottomCard, { paddingBottom: Math.max(16, insets.bottom + 8) }]} accessibilityViewIsModal>
+    <Portal>
+      <Animated.View entering={FadeIn.duration(150)} style={[StyleSheet.absoluteFill, s.overlay]}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => {
+            Keyboard.dismiss()
+            onClose()
+          }}
+          accessibilityLabel="Close"
+        />
+        <Animated.View entering={SlideInDown.duration(220)} style={[s.bottomCard, { paddingBottom: bottomPadding + 8 }]} accessibilityViewIsModal>
           <View style={s.handle} />
           {title ? (
             <Text style={s.bottomTitle} accessibilityRole="header">
@@ -278,9 +303,9 @@ export function BottomCard({
             </Text>
           ) : null}
           {children}
-        </View>
-      </View>
-    </Modal>
+        </Animated.View>
+      </Animated.View>
+    </Portal>
   )
 }
 
@@ -324,7 +349,7 @@ const createStyles = (t: Theme) =>
     inputMultiline: { minHeight: 96, textAlignVertical: "top" },
     notice: { flexDirection: "row", gap: 10, padding: 12, borderRadius: 14 },
     noticeText: { flex: 1, fontSize: 14, lineHeight: 20 },
-    overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" },
+    overlay: { justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" },
     bottomCard: {
       maxHeight: "85%",
       backgroundColor: t.surfaceRaised,

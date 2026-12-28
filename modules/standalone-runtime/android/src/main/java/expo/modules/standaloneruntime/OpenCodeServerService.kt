@@ -15,6 +15,7 @@ import android.system.Os
 import java.io.File
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /** Keeps `opencode serve` running on 127.0.0.1 as a foreground service. */
@@ -164,6 +165,7 @@ class OpenCodeServerService : Service() {
   )
 
   @Volatile private var destroyed = false
+  private var watchdog: ScheduledExecutorService? = null
   private val restarts = ArrayDeque<Long>()
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -177,8 +179,14 @@ class OpenCodeServerService : Service() {
       return START_NOT_STICKY
     }
 
-    AdbShellManager.init(this)
-    AdbShellBridgeServer.start(AgentEnvironment.loadOrCreateToken(tokenFile(this)))
+    val bridgeToken = AgentEnvironment.loadOrCreateToken(tokenFile(this))
+    AdbShellManager.init(this, bridgeToken)
+    // Both talk to the helper over a socket, which Android forbids on the main thread.
+    executor.execute {
+      AdbShellBridgeServer.start(bridgeToken)
+      AdbShellManager.startHelper()
+    }
+    keepBridgeUp(bridgeToken)
 
     val password = intent.getStringExtra(EXTRA_SERVER_PASSWORD)?.takeIf { it.isNotBlank() }
     if (password == null) {
@@ -198,6 +206,14 @@ class OpenCodeServerService : Service() {
     executor.execute { start(launch) }
     // Redeliver, not sticky: a sticky restart arrives without the password and settings.
     return START_REDELIVER_INTENT
+  }
+
+  /** If the helper goes away (it ends when the phone restarts, or is killed), serve the tools from here again. */
+  private fun keepBridgeUp(bridgeToken: String) {
+    if (watchdog != null) return
+    watchdog = Executors.newSingleThreadScheduledExecutor().apply {
+      scheduleWithFixedDelay({ runCatching { AdbShellBridgeServer.start(bridgeToken) } }, 30, 30, TimeUnit.SECONDS)
+    }
   }
 
   private fun startInForeground(port: Int) {
@@ -406,6 +422,7 @@ class OpenCodeServerService : Service() {
   override fun onDestroy() {
     super.onDestroy()
     destroyed = true
+    watchdog?.shutdownNow()
     AdbShellBridgeServer.stop()
     setAgentBusy(this, false)
     // Waits for the process to exit, so keep it off the main thread. By the

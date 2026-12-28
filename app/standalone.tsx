@@ -22,6 +22,7 @@ export default function EngineScreen() {
   const logs = useStandalone((s) => s.serverLogs)
   const port = useStandalone((s) => s.port)
   const workDir = useStandalone((s) => s.workDir)
+  const background = useStandalone((s) => s.backgroundAllowed)
   const useAdb = useStandalone((s) => s.useAdbForServer)
   const proxy = useStandalone((s) => s.infiniteActiveProxy)
   const infinite = useStandalone((s) => s.infiniteEnabled)
@@ -91,6 +92,17 @@ export default function EngineScreen() {
       <Section title={t("workspace.title")} footer="Changing this restarts the engine. Your existing files stay where they are.">
         <Row icon="lock-closed-outline" title={t("workspace.appWorkspace")} subtitle="Private to this app. Deleted if you uninstall it" selected={!workDir} onPress={() => void chooseFolder("")} />
         <Row icon="folder-open-outline" title="Phone storage" subtitle="The OpenCode folder, visible to other apps and to phone access" selected={workDir === SHARED_WORKSPACE} onPress={() => void chooseFolder(SHARED_WORKSPACE)} />
+      </Section>
+
+      <Section title={t("background.title")}>
+        <Row
+          icon="moon-outline"
+          title={background ? t("background.allowed") : t("background.allow")}
+          subtitle={background ? undefined : t("background.notAllowed")}
+          selected={background || undefined}
+          onPress={background ? undefined : () => void useStandalone.getState().requestBackground()}
+        />
+        <Row icon="settings-outline" title={t("background.maker")} subtitle={t("background.makerHint")} chevron onPress={() => void StandaloneRuntime?.openAppSettings()} />
       </Section>
 
       <Section title="Log">

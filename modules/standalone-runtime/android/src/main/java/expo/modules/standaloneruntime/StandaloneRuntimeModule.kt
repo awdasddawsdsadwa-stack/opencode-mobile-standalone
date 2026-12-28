@@ -2,7 +2,9 @@ package expo.modules.standaloneruntime
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -177,8 +179,36 @@ class StandaloneRuntimeModule : Module() {
       }
     }
 
-    AsyncFunction("disconnectAdb") {
-      AdbShellManager.disconnect()
+    AsyncFunction("disconnectAdb") Coroutine { ->
+      withContext(Dispatchers.IO) { AdbShellManager.disconnect() }
+    }
+
+    AsyncFunction("turnOnPhoneAccess") Coroutine { ->
+      withContext(Dispatchers.IO) {
+        AdbShellManager.init(ctx())
+        AdbShellManager.turnOn()
+      }
+    }
+
+    // --- Running in the background ---
+
+    AsyncFunction("isBackgroundAllowed") {
+      (ctx().getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx().packageName)
+    }
+
+    AsyncFunction("requestBackground") {
+      val app = Uri.parse("package:${ctx().packageName}")
+      listOf(
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app),
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+      ).any { page -> runCatching { ctx().startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
+    }
+
+    /** The app's own system page, where phone makers put their auto-start and battery switches. */
+    AsyncFunction("openAppSettings") {
+      val page = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx().packageName}"))
+      ctx().startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      true
     }
 
     AsyncFunction("getAdbStatus") Coroutine { ->

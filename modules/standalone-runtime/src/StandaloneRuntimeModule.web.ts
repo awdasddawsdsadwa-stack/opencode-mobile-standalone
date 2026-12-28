@@ -55,6 +55,10 @@ export default {
   pairAdb: unavailable as unknown as (host: string, port: number, pairingCode: string) => Promise<boolean>,
   connectAdb: unavailable as unknown as (host: string, port: number) => Promise<AdbStatus>,
   disconnectAdb: async () => false,
+  turnOnPhoneAccess: unavailable as unknown as () => Promise<AdbStatus>,
+  isBackgroundAllowed: async () => true,
+  requestBackground: async () => false,
+  openAppSettings: async () => false,
   getAdbStatus: async (): Promise<AdbStatus> => ({
     connected: false,
     host: null,

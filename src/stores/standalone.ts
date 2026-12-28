@@ -34,6 +34,8 @@ interface StandalonePrefs {
   infiniteProxyListUrl: string
   infiniteCustomProxies: string
   setupCompleted: boolean
+  /** The user answered the background prompt on the home screen. */
+  backgroundAsked: boolean
   serverPassword: string
 }
 
@@ -46,6 +48,7 @@ const DEFAULT_PREFS: StandalonePrefs = {
   infiniteProxyListUrl: DEFAULT_PROXY_LIST_URL,
   infiniteCustomProxies: "",
   setupCompleted: false,
+  backgroundAsked: false,
   serverPassword: "",
 }
 
@@ -55,6 +58,8 @@ interface StandaloneState extends StandalonePrefs {
   engine: EngineState
   workspaces: WorkspaceList | null
   devTools: DevToolsStatus | null
+  /** Null until checked. False when Android may restrict the app off screen. */
+  backgroundAllowed: boolean | null
   runtimeInfo: RuntimeInfo | null
   serverStatus: LocalServerStatus | null
   serverLogs: string[]
@@ -89,6 +94,9 @@ interface StandaloneState extends StandalonePrefs {
   pairAdb: (host: string, port: number, code: string) => Promise<boolean>
   connectAdb: (host: string, port: number) => Promise<AdbStatus>
   disconnectAdb: () => Promise<void>
+  /** True when phone access came back without pairing again. */
+  turnOnPhoneAccess: () => Promise<boolean>
+  requestBackground: () => Promise<void>
   execShell: (command: string, useAdb: boolean) => Promise<{ exitCode: number; stdout: string; stderr: string }>
   loadExtensions: () => Promise<void>
   saveMcp: (name: string, type: "remote" | "local", target: string, enabled: boolean) => Promise<void>
@@ -104,7 +112,7 @@ type Startup = { ok: true; api: ServerApi } | { ok: false; reason: string }
  * response matters: 1.x answers 401 without credentials, and 2.x serves its web
  * page for unknown routes, so "got a 200" would accept anything on the port.
  */
-async function waitUntilReady(port: number, password: string, timeoutMs = 30_000): Promise<Startup> {
+async function waitUntilReady(port: number, password: string, timeoutMs = 90_000): Promise<Startup> {
   const deadline = Date.now() + timeoutMs
   let delayMs = 100
   while (Date.now() < deadline) {
@@ -182,6 +190,7 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
   engine: StandaloneRuntime ? "starting" : "unavailable",
   workspaces: null,
   devTools: null,
+  backgroundAllowed: null,
   runtimeInfo: null,
   serverStatus: null,
   serverLogs: [],
@@ -231,14 +240,15 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
   refreshStatus: async () => {
     if (!StandaloneRuntime) return
     try {
-      const [runtimeInfo, serverStatus, serverLogs, adbStatus, adbDiscovery] = await Promise.all([
+      const [runtimeInfo, serverStatus, serverLogs, adbStatus, adbDiscovery, backgroundAllowed] = await Promise.all([
         StandaloneRuntime.getRuntimeInfo(),
         StandaloneRuntime.getServerStatus(),
         StandaloneRuntime.getServerLogs(150),
         StandaloneRuntime.getAdbStatus(),
         StandaloneRuntime.getAdbDiscoveryState(),
+        StandaloneRuntime.isBackgroundAllowed(),
       ])
-      set({ runtimeInfo, serverStatus, serverLogs, adbStatus, adbDiscovery })
+      set({ runtimeInfo, serverStatus, serverLogs, adbStatus, adbDiscovery, backgroundAllowed })
     } catch (e) {
       set({ error: messageOf(e) })
     }
@@ -404,6 +414,18 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
     if (!StandaloneRuntime) return
     await StandaloneRuntime.disconnectAdb()
     await get().refreshStatus()
+  },
+
+  turnOnPhoneAccess: async () => {
+    if (!StandaloneRuntime) return false
+    const adbStatus = await StandaloneRuntime.turnOnPhoneAccess()
+    set({ adbStatus })
+    return adbStatus.connected
+  },
+
+  requestBackground: async () => {
+    await get().updatePrefs({ backgroundAsked: true })
+    await StandaloneRuntime?.requestBackground()
   },
 
   loadExtensions: async () => {

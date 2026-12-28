@@ -636,5 +636,15 @@
     "needsBrowser": "请在终端登录：opencode auth login",
     "failed": "操作失败",
     "waiting": "正在等待引擎…"
+  },
+  "background": {
+    "title": "在后台继续运行",
+    "prompt": "打开其他应用时，Android 可能会暂停助手。允许它继续运行吗？",
+    "allow": "允许",
+    "notNow": "暂不",
+    "allowed": "已允许",
+    "notAllowed": "切换应用时可能会被暂停",
+    "maker": "手机厂商设置",
+    "makerHint": "如果仍然停止，请在此找到自启动或电池选项并设为无限制"
   }
 }

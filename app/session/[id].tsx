@@ -22,7 +22,6 @@ import {
 } from "react-native"
 import { useLocalSearchParams, Stack, useRouter, useFocusEffect, useNavigation } from "expo-router"
 import { Ionicons } from "@expo/vector-icons"
-import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTranslation } from "react-i18next"
 import * as Clipboard from "expo-clipboard"
 import {
@@ -92,7 +91,6 @@ export default function SessionScreen() {
   const router = useRouter()
   const colorScheme = useColorScheme()
   const isDark = colorScheme === "dark"
-  const insets = useSafeAreaInsets()
   const { t } = useTranslation()
 
   const flatListRef = useRef<FlatList<Row>>(null)
@@ -101,7 +99,7 @@ export default function SessionScreen() {
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [showInfo, setShowInfo] = useState(false)
   const { width: windowWidth } = useWindowDimensions()
-  const { maxInputHeight, keyboardPadding, bottomPadding } = useKeyboardInset()
+  const { maxInputHeight, bottomPadding } = useKeyboardInset()
   // Raw text of the message opened in the full-screen selection sheet
   const [textSheet, setTextSheet] = useState<string | null>(null)
 
@@ -1132,22 +1130,9 @@ export default function SessionScreen() {
   return (
     <>
       <KeyboardAvoidingView
-        style={[
-          s.container,
-          
-          Platform.OS === "android" && { paddingBottom: keyboardPadding },
-        ]}
-        // iOS keeps behavior="padding" with its established offset (90).
-        // Android applies the IME-reported height directly as bottom
-        // padding (see keyboard-offset.ts): RN 0.81 retains a non-zero
-        // vertical offset as stale padding after keyboardDidHide, so
-        // Android uses behavior={undefined} and the hide listener above
-        // explicitly resets the padding to zero. On Android 15+ the
-        // native IME-insets listener in MainActivity owns the IME height
-        // instead, so the JS padding stays off there — exactly one layer
-        // applies it on every API level.
+        style={s.container}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={keyboardVerticalOffset(Platform.OS, insets.top)}
+        keyboardVerticalOffset={keyboardVerticalOffset(Platform.OS)}
       >
         {/* Session info pulldown */}
         <SessionInfo

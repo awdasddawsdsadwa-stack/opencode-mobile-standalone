@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 object LocalShell {
   private const val MAX_BYTES = 512 * 1024
 
-  fun run(shell: String, command: String, dir: File, env: Map<String, String>, timeoutSec: Long): ShellResult {
+  fun run(shell: String, command: String, dir: File, env: Map<String, String>, timeoutSec: Long, maxBytes: Int = MAX_BYTES): ShellResult {
     val pb = ProcessBuilder(shell, "-c", command).directory(dir)
     pb.environment().putAll(env)
     val proc = pb.start()
@@ -22,7 +22,7 @@ object LocalShell {
     // Drain both pipes at once: reading one to the end first deadlocks as
     // soon as the other fills its 64 KB buffer.
     val readers = listOf(proc.inputStream to out, proc.errorStream to err).map { (stream, sink) ->
-      thread(isDaemon = true) { drain(stream, sink) }
+      thread(isDaemon = true) { drain(stream, sink, maxBytes) }
     }
     val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
     if (!finished) proc.destroyForcibly()
@@ -36,7 +36,7 @@ object LocalShell {
     )
   }
 
-  private fun drain(stream: InputStream, sink: StringBuilder) {
+  private fun drain(stream: InputStream, sink: StringBuilder, maxBytes: Int) {
     val decoder = Utf8Stream()
     val buf = ByteArray(8192)
     var total = 0
@@ -45,11 +45,11 @@ object LocalShell {
         val n = stream.read(buf)
         if (n < 0) break
         total += n
-        if (total <= MAX_BYTES) synchronized(sink) { sink.append(decoder.decode(buf, n)) }
+        if (total <= maxBytes) synchronized(sink) { sink.append(decoder.decode(buf, n)) }
       }
     } catch (_: Throwable) {
     }
-    if (total > MAX_BYTES) synchronized(sink) { sink.append("\n[output cut at ${MAX_BYTES / 1024} KB]\n") }
+    if (total > maxBytes) synchronized(sink) { sink.append("\n[output cut at ${maxBytes / 1024} KB]\n") }
   }
 }
 

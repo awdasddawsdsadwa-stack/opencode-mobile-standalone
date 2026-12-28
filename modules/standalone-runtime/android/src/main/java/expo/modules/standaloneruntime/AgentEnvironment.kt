@@ -16,6 +16,8 @@ import java.security.SecureRandom
  */
 object AgentEnvironment {
   const val MCP_NAME = "android_device"
+  /** opencode gives up on a tool call after this long. Must outlast the longest device_shell timeout. */
+  const val TOOL_TIMEOUT_MS = (DeviceTools.MAX_TIMEOUT_SEC + 30) * 1000
   const val BLOCK_START = "<!-- opencode-mobile:start (managed by the app, edits here are replaced) -->"
   const val BLOCK_END = "<!-- opencode-mobile:end -->"
 
@@ -101,6 +103,7 @@ object AgentEnvironment {
     val current = entry.optString("type") == "remote" &&
       entry.optString("url") == bridgeUrl &&
       headers.optString("Authorization") == auth &&
+      entry.optInt("timeout") == TOOL_TIMEOUT_MS &&
       entry.has("enabled")
     if (current) return ConfigResult.Unchanged
     // Keep the user's on/off choice; everything else in this entry is ours.
@@ -108,6 +111,7 @@ object AgentEnvironment {
     entry.put("type", "remote")
       .put("url", bridgeUrl)
       .put("enabled", enabled)
+      .put("timeout", TOOL_TIMEOUT_MS)
       .put("headers", headers.put("Authorization", auth))
     servers.put(MCP_NAME, entry)
     root.put("mcp", servers)

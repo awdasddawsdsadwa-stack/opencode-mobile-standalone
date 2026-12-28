@@ -6,16 +6,16 @@ import androidx.core.view.WindowInsetsCompat
 `
 
 const listener = `
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-      val root = findViewById<View>(android.R.id.content)
-      val bottom = root.paddingBottom
-      // Android 15+ no longer resizes edge-to-edge windows for the IME.
-      ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-        view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom + insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
-        insets
-      }
-      ViewCompat.requestApplyInsets(root)
+    // Edge-to-edge windows are not resized for the keyboard, on any Android
+    // version. Android reports its real height here, navigation bar included,
+    // and again whenever it changes (a suggestion row, another keyboard).
+    val root = findViewById<View>(android.R.id.content)
+    val bottom = root.paddingBottom
+    ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+      view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom + insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
+      insets
     }
+    ViewCompat.requestApplyInsets(root)
 `
 
 function addKeyboardInsets(contents) {
