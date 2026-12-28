@@ -1,0 +1,190 @@
+import type { Theme } from "../../lib/theme"
+import { useTheme } from "../../stores/theme"
+import { useState, useCallback, useMemo, useRef } from "react"
+import { View, Text, TouchableOpacity, StyleSheet } from "react-native"
+import { Ionicons } from "@expo/vector-icons"
+import BottomSheet, { BottomSheetBackdrop, BottomSheetSectionList, BottomSheetTextInput } from "@gorhom/bottom-sheet"
+import { useTranslation } from "react-i18next"
+
+interface ModelItem {
+  providerID: string
+  providerName: string
+  modelID: string
+  modelName: string
+}
+
+interface Provider {
+  id: string
+  name: string
+  models: Array<{ id: string; name: string }>
+}
+
+interface Props {
+  providers: Provider[]
+  selected: { providerID: string; modelID: string } | null
+  isDark: boolean
+  onSelect: (providerID: string, modelID: string) => void
+  sheetRef: React.RefObject<BottomSheet | null>
+}
+
+export function ModelPicker({ providers, selected, isDark, onSelect, sheetRef }: Props) {
+  const theme = useTheme()
+  const s = useMemo(() => createStyles(theme), [theme])
+  const { t } = useTranslation()
+  const [search, setSearch] = useState("")
+
+  const sections = useMemo(() => {
+    const list = Array.isArray(providers) ? providers : []
+    const q = search.toLowerCase()
+    const result = list
+      .map((p) => {
+        const models = (p.models || [])
+          .filter(
+            (m) =>
+              !q ||
+              m.id.toLowerCase().includes(q) ||
+              m.name.toLowerCase().includes(q) ||
+              p.name.toLowerCase().includes(q),
+          )
+          .map((m) => ({
+            providerID: p.id,
+            providerName: p.name || p.id,
+            modelID: m.id,
+            modelName: m.name || m.id,
+          }))
+        // Sort selected model to top within its group
+        if (selected) {
+          models.sort((a, b) => {
+            const aActive = a.providerID === selected.providerID && a.modelID === selected.modelID
+            const bActive = b.providerID === selected.providerID && b.modelID === selected.modelID
+            return aActive === bActive ? 0 : aActive ? -1 : 1
+          })
+        }
+        return { title: p.name || p.id, data: models }
+      })
+      .filter((s) => s.data.length > 0)
+    // Sort the section containing the selected model to the top
+    if (selected) {
+      result.sort((a, b) => {
+        const aHas = a.data.some((m) => m.providerID === selected.providerID && m.modelID === selected.modelID)
+        const bHas = b.data.some((m) => m.providerID === selected.providerID && m.modelID === selected.modelID)
+        return aHas === bHas ? 0 : aHas ? -1 : 1
+      })
+    }
+    return result
+  }, [providers, search, selected])
+
+  const handleSelect = useCallback(
+    (providerID: string, modelID: string) => {
+      onSelect(providerID, modelID)
+      setSearch("")
+      sheetRef.current?.close()
+    },
+    [onSelect, sheetRef],
+  )
+
+  return (
+    <BottomSheet
+      ref={sheetRef}
+      index={-1}
+      snapPoints={["50%", "80%"]}
+      // See DirectoryBrowserSheet.tsx for why this is required alongside
+      // static snapPoints (issue #104): without it the sheet can never open.
+      enableDynamicSizing={false}
+      enablePanDownToClose
+      keyboardBehavior="interactive"
+      keyboardBlurBehavior="restore"
+      android_keyboardInputMode="adjustResize"
+      backgroundStyle={s.sheet}
+      handleIndicatorStyle={{ backgroundColor: isDark ? theme.textWeak : theme.textWeaker }}
+      backdropComponent={(props) => (
+        <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} opacity={0.5} />
+      )}
+      onChange={(idx) => {
+        if (idx === -1) setSearch("")
+      }}
+    >
+      <View style={s.header}>
+        <Text style={[s.title, isDark && s.textWhite]}>{t("chat.modelPicker.title")}</Text>
+        <BottomSheetTextInput
+          style={[s.search, ]}
+          placeholder={t("chat.modelPicker.searchPlaceholder")}
+          placeholderTextColor={theme.textWeak}
+          value={search}
+          onChangeText={setSearch}
+          autoCorrect={false}
+          autoCapitalize="none"
+        />
+      </View>
+      <BottomSheetSectionList
+        sections={sections}
+        keyExtractor={(item: ModelItem) => `${item.providerID}/${item.modelID}`}
+        renderSectionHeader={({ section }: { section: { title: string } }) => (
+          <View style={[s.sectionHeader, ]}>
+            <Text style={[s.sectionTitle, ]}>{section.title}</Text>
+          </View>
+        )}
+        renderItem={({ item }: { item: ModelItem }) => {
+          const active = selected?.providerID === item.providerID && selected?.modelID === item.modelID
+          return (
+            <TouchableOpacity
+              style={[s.row, active && s.rowSelected]}
+              onPress={() => handleSelect(item.providerID, item.modelID)}
+              testID={`model-option-${item.providerID}-${item.modelID}`}
+            >
+              <View style={s.rowText}>
+                <Text style={[s.rowName, isDark && s.textWhite]} numberOfLines={1}>
+                  {item.modelName || item.modelID}
+                </Text>
+                <Text style={[s.rowProvider, ]}>{item.providerName || item.providerID}</Text>
+              </View>
+              {active && <Ionicons name="checkmark-circle" size={20} color="#1456F7" />}
+            </TouchableOpacity>
+          )
+        }}
+        contentContainerStyle={s.content}
+        stickySectionHeadersEnabled
+      />
+    </BottomSheet>
+  )
+}
+
+const createStyles = (t: Theme) => StyleSheet.create({
+sheet: { backgroundColor: t.surfaceRaised },
+header: { paddingHorizontal: 16, paddingBottom: 12, gap: 10 },
+title: { fontSize: 18, fontWeight: "700", color: t.textStrong },
+textWhite: { color: t.buttonPrimaryText },
+search: {
+    backgroundColor: t.borderWeaker,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: t.textStrong,
+  },
+content: { paddingBottom: 40 },
+sectionHeader: {
+    backgroundColor: t.borderWeaker,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+sectionTitle: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: t.textWeak,
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
+row: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: t.borderWeak,
+  },
+rowSelected: { backgroundColor: t.surfaceInteractiveWeak },
+rowText: { flex: 1 },
+rowName: { fontSize: 15, fontWeight: "500", color: t.textStrong },
+rowProvider: { fontSize: 12, color: t.textWeak, marginTop: 1 },
+})
