@@ -2,33 +2,44 @@
 
 A standalone, on-device Android fork of [dzianisv/opencode-mobile](https://github.com/dzianisv/opencode-mobile) that runs the **OpenCode** AI coding agent directly on your phone—no PC, external Termux app, or separate Shizuku app required.
 
-## What's Added in This Standalone Edition
+## The app
 
-### 1. Embedded On-Device OpenCode Server (`libopencode.so`)
-* Bundles the Pure Bionic ARM64 `opencode` binary from [bd-loser/opencode-bionic](https://github.com/bd-loser/opencode-bionic) in `android/app/src/main/jniLibs/arm64-v8a/libopencode.so` (`useLegacyPackaging = true`, `extractNativeLibs = true`).
-* **Auto-starts on launch** inside an Android Foreground Service (`OpenCodeServerService`) on `http://127.0.0.1:4096` with automatic per-install HTTP Basic Auth (`OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD`).
-* Connects automatically as the built-in on-device engine without cluttering the **Connections** tab (which remains available for optional remote servers).
+* **Chat first.** The app opens on a new chat. The sidebar holds your chats by date, Files and Terminal.
+* **A workspace on the phone.** Projects are folders on this device, either private to the app or in `OpenCode/` in shared storage, where other apps can open them. Pick one from the chip above the message box.
+* **AI providers.** Paste an API key in Settings > AI providers. No terminal needed.
+* **Remote servers** still work: Settings > Servers.
 
-### 2. First-Run Setup & Built-in Shizuku-style Wireless ADB (`uid 2000`)
-* First launch opens the **Setup** screen (`app/setup.tsx`) while the local OpenCode engine boots in the background.
-* **Built-in Wireless Debugging Pairing (no separate Shizuku app needed):**
-  * Powered by [flyfishxu/Kadb](https://github.com/flyfishxu/Kadb) (`1.2.1`) and Android's native `NsdManager` (`_adb-tls-pairing._tcp.` / `_adb-tls-connect._tcp.`).
-  * Tapping **Set Up via Wireless Debugging** posts a high-priority notification with an inline **Enter Pairing Code** (`RemoteInput`) reply action (supporting `123456` or `123456:port`) and opens Android **Developer Options** directly.
-* **Local Shizuku HTTP Bridge (`http://127.0.0.1:4097`):**
-  * `AdbShellBridgeServer` exposes `GET /status` and `POST /exec` on localhost so the OpenCode agent can run shell commands as `uid=2000(shell)` (accessing `/sdcard/Android/data`, `/sdcard`, `pm`, `am`, `dumpsys`, `logcat`, etc.).
-  * `OpenCodeServerService` automatically writes `~/.config/opencode/AGENTS.md`, `<workspace>/AGENTS.md`, and `shizuku.sh` before starting `opencode serve` so the agent knows how to use the bridge.
+## How it works
 
-### 3. OpenCode Infinite Mode
-* Inspired by [jekooo/opencode-infinite](https://gitlab.com/jekooo/opencode-infinite), `src/lib/infinite.ts` and `src/stores/infinite.ts` detect quota/rate-limit errors (`429`, `usage limit`, `insufficient_quota`) and can automatically rotate HTTP proxies (`HTTP_PROXY` / `HTTPS_PROXY`) and restart the local `opencode` server.
-* Configurable under **Settings → Standalone & Shizuku**.
+### Engine
+The native ARM64 `opencode` binary from [bd-loser/opencode-bionic](https://github.com/bd-loser/opencode-bionic) ships as `libopencode.so` and runs in a foreground service (`OpenCodeServerService`) on `127.0.0.1:4096`, protected by a per-install password. It restarts itself after a crash and keeps the CPU awake only while the agent is working. Both opencode 1.x and 2.x are supported.
 
-## Building via GitHub Actions
+### Phone access (optional)
+Pairing Wireless debugging in Settings > Phone access gives the agent Android's `shell` user (uid 2000), using [flyfishxu/Kadb](https://github.com/flyfishxu/Kadb). It reconnects by itself after a restart as long as Wireless debugging is on.
 
-The workflow `.github/workflows/build-standalone.yml` builds the standalone ARM64 release APK automatically on pushes to `main` or `v*` tags:
-1. Installs JS dependencies and runs `npm run typecheck`.
-2. Downloads and SHA-256-verifies the latest `opencode` Bionic ARM64 binary from `bd-loser/opencode-bionic`.
-3. Generates a CI debug keystore (if no release keystore is configured) and builds `android/app/build/outputs/apk/release/app-release.apk`.
-4. Uploads the **`opencode-mobile-standalone-arm64`** artifact.
+`AdbShellBridgeServer` exposes it to the engine on `127.0.0.1:4097`. Every request needs a per-install token, because any app on the phone can reach a loopback port:
+
+* `/mcp` is an MCP server with `device_status`, `device_shell`, `device_list_dir`, `device_read_file`, `device_write_file`, `device_edit_file`, `device_search`, `device_logcat` and `device_screenshot`.
+* `adbsh '<command>'` does the same from scripts and returns the command's exit code.
+
+### What the agent is told
+On start the app updates one marked block in `~/.config/opencode/AGENTS.md`, its own entry in `opencode.json`, and the `android-device` skill. Anything you add around them is kept, and a config that can't be parsed is left untouched.
+
+### Proxy switching (off by default)
+Based on [jekooo/opencode-infinite](https://gitlab.com/jekooo/opencode-infinite), under On-device engine > Advanced options.
+
+## Building
+
+Every workflow is manual. Run **Build Standalone OpenCode APK** from the Actions tab; it typechecks, runs the tests, downloads and checksums the engine, and uploads `opencode-mobile-standalone-arm64`.
+
+**Signing.** Android installs an update only if it is signed with the same key. Create one once and add it as repository secrets:
+
+```sh
+keytool -genkeypair -keystore release.keystore -alias opencode -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 release.keystore   # value for ANDROID_KEYSTORE_BASE64
+```
+
+Also set `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, and keep a copy of the file. Without these, a generated key is reused from the Actions cache, which GitHub drops after 7 days without a build.
 
 ### Built-in reverse-engineering bundle (`re-tools.tar.gz`)
 
@@ -43,18 +54,16 @@ plus `scripts/re-tools/install-re-tools.sh` into the APK as
 if either asset is missing from the final APK. The bundle is also uploaded
 as the separate `re-tools-arm64` artifact.
 
-On device, install once as uid 2000 via the bridge (Android only permits
-execution from `/data/local/tmp`):
+On device, install it from Settings > Phone access > Developer tools, or by hand:
 
 ```sh
-unzip -p $(pm path cc.agentlabs.opencode | head -n 1 | sed 's/^package://') assets/re-tools-install.sh > /data/local/tmp/install-re-tools.sh
-chmod +x /data/local/tmp/install-re-tools.sh
-/data/local/tmp/install-re-tools.sh   # via ~/shizuku.sh "..."
+adbsh 'unzip -p $(pm path cc.agentlabs.opencode | head -n 1 | sed "s/^package://") assets/re-tools-install.sh > /data/local/tmp/i.sh && sh /data/local/tmp/i.sh'
 ```
 
 This creates wrappers in `/data/local/tmp/re-tools/bin` (`jadx`, `apktool`,
-`python3`, `gh`, `git`, `curl`, `rg`, `jq`, `re-guest`). The guest sees
-`/sdcard` at `/host_sdcard` and `/data/local/tmp` at `/host_tmp`.
+`python3`, `gh`, `git`, `curl`, `rg`, `jq`, `re-guest`). They start in your
+current directory and see `/sdcard` and `/data/local/tmp` at the same paths
+(also as `/host_sdcard` and `/host_tmp`).
 `re-guest '<command>'` runs arbitrary guest shell commands (e.g. `apk add`
 more packages or `pip3 install androguard`).
 

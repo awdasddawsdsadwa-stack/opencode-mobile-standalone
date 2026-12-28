@@ -138,6 +138,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SENTRY_DISABLE_AUTO_UPLOAD: "true"
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -166,10 +167,13 @@ jobs:
             ${{ runner.os }}-gradle-standalone-
 
       - name: Install JS dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck and unit tests
+        run: |
+          npm run typecheck
+          npm test
+          npm run check:agent-text
 
       - name: Run Rust unit tests (standaloneCore-rs)
         run: cargo test --manifest-path rust/standaloneCore-rs/Cargo.toml
@@ -202,21 +206,50 @@ jobs:
           cp scripts/re-tools/install-re-tools.sh android/app/src/main/assets/re-tools-install.sh
           ls -lh android/app/src/main/assets/
 
-      - name: Generate debug keystore for CI signing
+      # Android only installs an update signed with the same key as the installed
+      # app. A key made fresh on every run meant uninstalling first, which deletes
+      # the app's workspace, chats and API keys.
+      #
+      # Best: add your own keystore as repository secrets (see README). Without
+      # them, one generated key is kept in the Actions cache; GitHub drops it
+      # after 7 days without a build.
+      - name: Restore signing key
+        if: env.HAS_KEYSTORE != 'true'
+        uses: actions/cache@v5
+        with:
+          path: android/app/debug.keystore
+          key: standalone-signing-key-v1
+
+      - name: Prepare signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           if [ ! -f android/app/debug.keystore ]; then
-            keytool -genkeypair -v -keystore android/app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            keytool -genkeypair -keystore android/app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            {
+              echo "RELEASE_STORE_FILE=$RUNNER_TEMP/release.keystore"
+              echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
+              echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
           fi
 
       - name: Build Standalone ARM64 Release APK
         working-directory: android
         run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
 
-      - name: Verify RE-tools assets are inside the APK
+      - name: Verify the engine, adbsh and RE-tools are inside the APK
         run: |
           set -euo pipefail
           APK=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
-          unzip -l "$APK" | grep -E 'assets/re-tools.tar.gz|assets/re-tools-install.sh'
+          unzip -l "$APK" | grep -E 'assets/re-tools.tar.gz|assets/re-tools-install.sh|lib/arm64-v8a/lib(opencode|adbsh).so' | tee /dev/stderr | wc -l | grep -qx 4
 
       - name: Upload Standalone APK
         uses: actions/upload-artifact@v4
