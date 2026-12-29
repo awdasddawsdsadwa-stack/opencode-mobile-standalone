@@ -108,6 +108,7 @@ interface StandaloneState extends StandalonePrefs {
   stopServer: () => Promise<void>
   rotateProxyAndRestart: () => Promise<string | null>
   restartWarpApp: () => Promise<boolean>
+  resetWarpRegistration: () => Promise<boolean>
   loadWorkspaces: () => Promise<void>
   /** Create a project folder and return its path. */
   createProject: (name: string, shared: boolean) => Promise<string>
@@ -312,6 +313,30 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
       await get().refreshStatus()
     } catch (e) {
       set({ error: messageOf(e) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  resetWarpRegistration: async () => {
+    if (!StandaloneRuntime) return false
+    set({ busy: true, infiniteLastEvent: "Clearing WARP data (pm clear) & relaunching..." })
+    try {
+      const res = await StandaloneRuntime.resetWarpRegistration()
+      if (res.ok) {
+        set({
+          infiniteActiveProxy: null,
+          infiniteExitIp: null,
+          infiniteLatencyMs: null,
+          infiniteLastEvent: "WARP reset & reopened — approve onboarding/VPN prompt to get a new registration.",
+        })
+        return true
+      }
+      set({ infiniteLastEvent: res.error || "Failed to reset WARP registration" })
+      return false
+    } catch (e) {
+      set({ infiniteLastEvent: messageOf(e) })
+      return false
     } finally {
       set({ busy: false })
     }

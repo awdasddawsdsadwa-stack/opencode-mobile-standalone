@@ -33,7 +33,7 @@ export default function EngineScreen() {
   const proxyList = useStandalone((s) => s.infiniteProxyListUrl)
   const customProxies = useStandalone((s) => s.infiniteCustomProxies)
   const lastProxyEvent = useStandalone((s) => s.infiniteLastEvent)
-  const { refreshStatus, updatePrefs, startServer, stopServer, rotateProxyAndRestart, restartWarpApp } = useStandalone.getState()
+  const { refreshStatus, updatePrefs, startServer, stopServer, rotateProxyAndRestart, restartWarpApp, resetWarpRegistration } = useStandalone.getState()
 
   const [advanced, setAdvanced] = useState(false)
   const [portText, setPortText] = useState(String(port))
@@ -158,6 +158,9 @@ export default function EngineScreen() {
                 </View>
                 <View style={styles.grow}>
                   <Button title="Restart WARP" disabled={working} onPress={() => void restartWarpApp()} />
+                </View>
+                <View style={styles.grow}>
+                  <Button title="Reset WARP" disabled={working} onPress={() => void resetWarpRegistration()} />
                 </View>
                 <View style={styles.grow}>
                   {proxy ? <Button title="Go direct" disabled={working} onPress={() => void startServer(null)} /> : null}

@@ -151,4 +151,44 @@ object EgressManager {
       "exitIp" to ip,
     )
   }
+
+  /**
+   * Resets Cloudflare 1.1.1.1 / WARP registration by clearing app data (`pm clear`)
+   * and relaunching the app so a brand-new WireGuard keypair is registered.
+   * Requires Device Shell (uid 2000). Note: Android shows onboarding/VPN consent again.
+   */
+  fun resetWarpRegistration(): Map<String, Any?> {
+    if (!AdbShellManager.ensureConnected()) {
+      return mapOf(
+        "ok" to false,
+        "error" to "Device Shell (Wireless ADB) is not connected.",
+        "exitIp" to null,
+      )
+    }
+    val cmd = """
+      if pm path $WARP_PACKAGE >/dev/null 2>&1; then
+        pm clear $WARP_PACKAGE >/dev/null 2>&1
+        sleep 1
+        monkey -p $WARP_PACKAGE -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+        echo "OK"
+      else
+        echo "MISSING"
+      fi
+    """.trimIndent()
+
+    val res = runCatching { AdbShellManager.execShell(cmd) }.getOrNull()
+    val out = res?.get("stdout")?.toString()?.trim().orEmpty()
+    if (!out.contains("OK")) {
+      return mapOf(
+        "ok" to false,
+        "error" to if (out.contains("MISSING")) "Cloudflare 1.1.1.1 (WARP) app is not installed." else "Failed to reset WARP registration.",
+        "exitIp" to null,
+      )
+    }
+    return mapOf(
+      "ok" to true,
+      "error" to null,
+      "exitIp" to null,
+    )
+  }
 }

@@ -122,5 +122,6 @@ export default {
   }),
   cycleAirplaneMode: async () => ({ ok: false, oldIp: null, newIp: null, changed: false, error: "Android only" }),
   restartWarpApp: async () => ({ ok: false, exitIp: null, error: "Android only" }),
+  resetWarpRegistration: async () => ({ ok: false, exitIp: null, error: "Android only" }),
   addListener: () => ({ remove: () => {} }),
 }

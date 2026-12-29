@@ -244,6 +244,7 @@ interface StandaloneRuntimeNative {
   getEgressInfo(warpProxyUrl: string): Promise<EgressInfo>
   cycleAirplaneMode(oldIp: string | null): Promise<AirplaneCycleResult>
   restartWarpApp(): Promise<WarpRestartResult>
+  resetWarpRegistration(): Promise<WarpRestartResult>
   addListener?: (eventName: string, listener: (event: any) => void) => { remove: () => void }
 }
 

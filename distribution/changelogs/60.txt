@@ -1,0 +1,4 @@
+Upgraded egress and IP rotation: Auto, WARP, Mobile Data (Airplane mode via Device Shell), and verified HTTPS Proxy modes.
+Added native concurrent HTTPS proxy verifier (ProxyProbe.kt) checking Cloudflare trace for real TLS tunneling, latency, and exit IP.
+Expanded proxy discovery to multiple public HTTPS sources in parallel with dead-proxy cooldowns and exhausted exit-IP tracking.
+Added local WARP proxy URL setting (default 127.0.0.1:40000), Restart WARP, and Reset WARP (pm clear + relaunch) via Device Shell.
