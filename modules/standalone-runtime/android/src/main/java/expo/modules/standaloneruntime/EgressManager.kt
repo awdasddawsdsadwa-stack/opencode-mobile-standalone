@@ -80,7 +80,7 @@ object EgressManager {
       fi
     """.trimIndent()
 
-    val res = runCatching { AdbShellManager.execShell(cmd) }.getOrNull()
+    val res = runCatching { AdbShellManager.exec(cmd, 30) }.getOrNull()
     if (res == null) {
       return mapOf(
         "ok" to false,
@@ -134,8 +134,8 @@ object EgressManager {
       fi
     """.trimIndent()
 
-    val res = runCatching { AdbShellManager.execShell(cmd) }.getOrNull()
-    val out = res?.get("stdout")?.toString()?.trim().orEmpty()
+    val res = runCatching { AdbShellManager.exec(cmd, 30) }.getOrNull()
+    val out = res?.stdout?.trim().orEmpty()
     if (!out.contains("OK")) {
       return mapOf(
         "ok" to false,
@@ -176,8 +176,8 @@ object EgressManager {
       fi
     """.trimIndent()
 
-    val res = runCatching { AdbShellManager.execShell(cmd) }.getOrNull()
-    val out = res?.get("stdout")?.toString()?.trim().orEmpty()
+    val res = runCatching { AdbShellManager.exec(cmd, 30) }.getOrNull()
+    val out = res?.stdout?.trim().orEmpty()
     if (!out.contains("OK")) {
       return mapOf(
         "ok" to false,

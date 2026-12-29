@@ -523,13 +523,13 @@ class StandaloneRuntimeModule : Module() {
       }
     }
 
-    AsyncFunction("resetWarpRegistration") Coroutine {
+    AsyncFunction("resetWarpRegistration") Coroutine { ->
       withContext(Dispatchers.IO) {
         EgressManager.resetWarpRegistration()
       }
     }
 
-    AsyncFunction("restartWarpApp") Coroutine {
+    AsyncFunction("restartWarpApp") Coroutine { ->
       withContext(Dispatchers.IO) {
         EgressManager.restartWarpApp()
       }
