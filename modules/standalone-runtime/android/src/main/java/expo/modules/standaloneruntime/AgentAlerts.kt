@@ -57,7 +57,7 @@ class AgentAlerts : Service() {
       if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
       if (onScreen()) return
       // The panel or the bar is already telling them.
-      if (a.session == Assistant.state.session && (Assistant.panel != null || a.kind == "completed" || a.kind == "errors")) return
+      if (a.session == Assistant.state.session && (Assistant.panelOpen || a.kind == "completed" || a.kind == "errors")) return
       // The helper and the engine service can both report the same thing, and 1.x says "idle" twice.
       val key = "${a.kind}/${a.session}/${a.text}"
       val now = System.currentTimeMillis()
@@ -96,18 +96,27 @@ class AgentAlerts : Service() {
       return me.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
+    /** The assistant's answer, when neither its panel nor the bar can show it. */
+    fun reply(app: Context, text: String) {
+      val open = PendingIntent.getActivity(app, 1, AssistantActivity.intent(app, listen = false), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+      work.execute { runCatching { send(app, "assistant", "Assistant", text, open) } }
+    }
+
     private fun notify(app: Context, session: String, title: String, body: String) {
+      val open = Intent(Intent.ACTION_VIEW, Uri.parse("opencode://session/$session")).setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      send(app, session, title, body, PendingIntent.getActivity(app, session.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+    }
+
+    private fun send(app: Context, tag: String, title: String, body: String, tap: PendingIntent) {
       val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
         manager.createNotificationChannel(
           NotificationChannel(CHANNEL, "Finished, questions and problems", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
         )
       }
-      val open = Intent(Intent.ACTION_VIEW, Uri.parse("opencode://session/$session")).setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      val tap = PendingIntent.getActivity(app, session.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
       val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(app).setPriority(Notification.PRIORITY_HIGH)
       manager.notify(
-        session, 1,
+        tag, 1,
         builder.setSmallIcon(R.drawable.oc_chat).setContentTitle(title).setContentText(body)
           .setStyle(Notification.BigTextStyle().bigText(body)).setColor(0xFFB8532E.toInt())
           .setContentIntent(tap).setAutoCancel(true).setCategory(Notification.CATEGORY_MESSAGE).build(),

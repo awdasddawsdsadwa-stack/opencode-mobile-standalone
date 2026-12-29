@@ -62,6 +62,7 @@ class AssistantActivity : Activity() {
   override fun onStart() {
     super.onStart()
     Assistant.panel = this
+    AgentAlerts.clear(this, "assistant")
   }
 
   override fun onStop() {

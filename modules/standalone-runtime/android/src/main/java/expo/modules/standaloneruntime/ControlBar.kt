@@ -44,12 +44,21 @@ class ControlBar : Service() {
   @Volatile private var holdUntil = 0L
   @Volatile private var replyUntil = 0L
   @Volatile private var wasActive = false
+  private var latestStart = 0
+  private var closed = false
+  /** Android is hiding our windows on the current screen. */
+  private var barHidden = false
+  private var heardAt = 0L
   private val onState: (Assistant.State) -> Unit = ::onAssistant
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  /** Whether a reply appears here. If not, it has to be a notification. */
+  val showsReplies get() = !closed && wasActive && !barHidden && Settings.canDrawOverlays(this)
+
   override fun onCreate() {
     super.onCreate()
+    live = this
     ui = PanelUi(this)
     windows = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     Assistant.listen(onState)
@@ -61,14 +70,19 @@ class ControlBar : Service() {
       ACTION_STOP -> { stop(); return START_NOT_STICKY }
       ACTION_ANSWER -> { answer(intent.getIntExtra("id", 0), intent.getStringExtra("value").orEmpty()); return START_NOT_STICKY }
     }
+    latestStart = startId
+    heardAt = System.currentTimeMillis()
+    wasActive = false
     // Up before the helper's first action, which waits for it.
-    holdUntil = System.currentTimeMillis() + 30_000
+    holdUntil = System.currentTimeMillis() + 4_000
     Assistant.panel?.finish()
     showStep("Starting", dock)
     return START_NOT_STICKY
   }
 
   override fun onDestroy() {
+    closed = true
+    if (live === this) live = null
     poll.shutdownNow()
     Assistant.unlisten(onState)
     hide()
@@ -84,6 +98,15 @@ class ControlBar : Service() {
     val question = state?.optJSONObject("question")
     val active = state?.optBoolean("active") == true
     main.post {
+      // Queued before the service closed: drawing now would leave a bar nobody can remove.
+      if (closed) return@post
+      if (state != null) {
+        barHidden = state.optBoolean("hidden")
+        heardAt = now
+      } else if (now - heardAt < SILENCE_MS) {
+        // A busy phone misses a check-in now and then. That is no reason to take Stop away.
+        return@post
+      }
       when {
         question != null -> { wasActive = true; showQuestion(question); askInShade(question, state.optBoolean("hidden")) }
         active -> {
@@ -94,14 +117,14 @@ class ControlBar : Service() {
         }
         now < holdUntil && !wasActive -> Unit
         now < replyUntil -> clearShade()
-        else -> { hide(); stopSelf() }
+        else -> { hide(); clearShade(); stopSelf(latestStart) }
       }
     }
   }
 
   private fun onAssistant(s: Assistant.State) {
     val over = s.phase == Assistant.Phase.DONE || s.phase == Assistant.Phase.FAILED
-    if (over && wasActive && Assistant.panel == null) {
+    if (over && showsReplies && !Assistant.panelOpen) {
       replyUntil = System.currentTimeMillis() + 12_000 + s.reply.length * 60L
       showReply(s.reply)
     } else if (s.phase == Assistant.Phase.WORKING) {
@@ -218,7 +241,7 @@ class ControlBar : Service() {
   }
 
   private fun draw(what: String, side: String, fill: LinearLayout.() -> Unit) {
-    if (what == shown && side == dock) return
+    if (closed || what == shown && side == dock) return
     if (!Settings.canDrawOverlays(this)) { area = null; return }
     val wide = !what.startsWith("step:")
     val params = WindowManager.LayoutParams(
@@ -265,12 +288,15 @@ class ControlBar : Service() {
     area = null
   }
 
-  private companion object {
-    const val CHANNEL = "phone_control"
-    const val QUIET = "phone_control_quiet"
-    const val NOTICE = 40962
-    const val QUESTION = 40963
-    const val ACTION_STOP = "expo.modules.standaloneruntime.control.STOP"
-    const val ACTION_ANSWER = "expo.modules.standaloneruntime.control.ANSWER"
+  companion object {
+    @Volatile var live: ControlBar? = null
+      private set
+    private const val SILENCE_MS = 10_000L
+    private const val CHANNEL = "phone_control"
+    private const val QUIET = "phone_control_quiet"
+    private const val NOTICE = 40962
+    private const val QUESTION = 40963
+    private const val ACTION_STOP = "expo.modules.standaloneruntime.control.STOP"
+    private const val ACTION_ANSWER = "expo.modules.standaloneruntime.control.ANSWER"
   }
 }

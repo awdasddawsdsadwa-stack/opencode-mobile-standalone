@@ -25,6 +25,9 @@ object Assistant {
   /** The panel while it is on screen. */
   @Volatile var panel: AssistantActivity? = null
 
+  /** A closing panel can stay around for ten seconds before Android tells it. It shows nothing by then. */
+  val panelOpen get() = panel?.isFinishing == false
+
   private val main = Handler(Looper.getMainLooper())
   private val worker = Executors.newSingleThreadExecutor()
   private val calls = Executors.newCachedThreadPool()
@@ -59,9 +62,14 @@ object Assistant {
       try {
         val reply = exchange(app, text, session, mine) ?: return@execute
         set(State(Phase.DONE, text, reply, state.session))
+        deliver(app, reply)
         if (aloud && AssistantConfig.read(app).optBoolean("speak", true)) say(app, AssistantClient.speakable(reply))
       } catch (t: Throwable) {
-        if (mine == run) set(State(Phase.FAILED, text, t.message ?: "Something went wrong.", state.session))
+        if (mine == run) {
+          val problem = t.message ?: "Something went wrong."
+          set(State(Phase.FAILED, text, problem, state.session))
+          deliver(app, problem)
+        }
       } finally {
         lastUsedAt = System.currentTimeMillis()
         if (mine == run) {
@@ -70,6 +78,11 @@ object Assistant {
         }
       }
     }
+  }
+
+  /** Whoever asked may be anywhere by now: the panel or the bar shows the reply, else it is a notification. */
+  private fun deliver(app: Context, reply: String) {
+    main.post { if (!panelOpen && ControlBar.live?.showsReplies != true) AgentAlerts.reply(app, AssistantClient.speakable(reply)) }
   }
 
   private fun exchange(app: Context, text: String, previous: String?, mine: Int): String? {
