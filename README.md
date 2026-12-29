@@ -51,6 +51,11 @@ base64 -w0 release.keystore   # value for ANDROID_KEYSTORE_BASE64
 
 Also set `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, and keep a copy of the file. Without these, a generated key is reused from the Actions cache, which GitHub drops after 7 days without a build.
 
+### Releasing
+Pushing a tag such as `v0.5.0` runs `publish-release.yml`, which publishes an APK that was already built and signed. Put it on a branch named `release-files/<tag>` first, as `apk.part-*` pieces under 100 MB, with `apk.sha256`, `name.txt`, `title.txt` and `notes.md`. The branch is deleted afterwards. The tagged commit must not say `[skip ci]`, or GitHub skips the workflow.
+
+An update only installs over an app signed with the same key, so keep using one key.
+
 ### Built-in reverse-engineering bundle (`re-tools.tar.gz`)
 
 Every standalone build first runs the `build-re-tools` job on a native ARM64
