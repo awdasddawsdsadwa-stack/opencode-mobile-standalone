@@ -59,10 +59,22 @@ class PhoneToolsTest {
   /** Reads the code out of the test picture, the way a model with eyes would. */
   private fun readPicture(r: JSONObject): String {
     val png = Base64.getDecoder().decode(r.getJSONArray("content").getJSONObject(1).getString("data"))
-    val img = javax.imageio.ImageIO.read(ByteArrayInputStream(png))
-    fun ink(x: Int, y: Int) = img.raster.getSample(x * 12 + 6, y * 12 + 6, 0) < 128
+    // Decoded by hand: Android's build has no javax.imageio.
+    val file = java.nio.ByteBuffer.wrap(png).apply { position(8) }
+    val packed = java.io.ByteArrayOutputStream()
+    var width = 0
+    while (file.hasRemaining()) {
+      val data = ByteArray(file.int)
+      val type = String(ByteArray(4).also { file.get(it) })
+      file.get(data)
+      file.int
+      if (type == "IHDR") width = java.nio.ByteBuffer.wrap(data).int
+      if (type == "IDAT") packed.write(data)
+    }
+    val pixels = java.util.zip.InflaterInputStream(ByteArrayInputStream(packed.toByteArray())).readBytes()
+    fun ink(x: Int, y: Int) = (pixels[(y * 12 + 6) * (width + 1) + 1 + x * 12 + 6].toInt() and 0xff) < 128
     val known = (0..9).associateBy { d -> VisionTest.dots(d.toString()).drop(3).take(7).joinToString("") { row -> row.drop(3).take(5).joinToString("") { if (it) "1" else "0" } } }
-    return (0 until (img.width / 12 - 6 + 2) / 7).joinToString("") { i -> known.getValue((0 until 7).joinToString("") { y -> (0 until 5).joinToString("") { x -> if (ink(3 + i * 7 + x, 3 + y)) "1" else "0" } }).toString() }
+    return (0 until (width / 12 - 6 + 2) / 7).joinToString("") { i -> known.getValue((0 until 7).joinToString("") { y -> (0 until 5).joinToString("") { x -> if (ink(3 + i * 7 + x, 3 + y)) "1" else "0" } }).toString() }
   }
 
   // --- Eyesight ---
