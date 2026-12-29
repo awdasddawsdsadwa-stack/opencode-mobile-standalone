@@ -4,6 +4,7 @@ import { router, useFocusEffect } from "expo-router"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import StandaloneRuntime from "../modules/standalone-runtime"
 import { Button, Notice, Row, Section, StatusDot, ToggleRow } from "../src/components/ui"
+import { setup as askForNotifications } from "../src/lib/notifications"
 import { useAssistant } from "../src/stores/assistant"
 import { useCatalog } from "../src/stores/catalog"
 import { useStandalone } from "../src/stores/standalone"
@@ -35,6 +36,7 @@ export default function PhoneControlScreen() {
   const toggle = async (on: boolean) => {
     setBusy(true)
     try {
+      if (on) await askForNotifications()
       await useAssistant.getState().setEnabled(on)
     } catch (err) {
       Alert.alert(on ? "Couldn't turn on phone control" : "Couldn't turn off phone control", reason(err))
@@ -61,7 +63,7 @@ export default function PhoneControlScreen() {
 
   return (
     <ScrollView style={{ backgroundColor: theme.background }} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
-      <Section footer="The assistant sees your screen and can tap, type, swipe and pinch in other apps. What is on screen is sent to the AI model you chose. A bar with a Stop button is always visible while it works.">
+      <Section footer="The assistant sees your screen and can tap, type, swipe and pinch in other apps. What is on screen is sent to the AI model you chose. While it works, a bar with a Stop button stays on top. A few protected screens hide that bar, so Stop is in your notifications too.">
         <ToggleRow
           icon="hand-left-outline"
           title="Phone control"

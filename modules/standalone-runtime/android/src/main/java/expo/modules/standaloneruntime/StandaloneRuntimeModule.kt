@@ -129,6 +129,10 @@ class StandaloneRuntimeModule : Module() {
         val app = ctx()
         if (on) {
           check(AdbShellManager.ensureConnected()) { "Turn on phone access first" }
+          // On screens where Android hides the bar, this is where Stop is.
+          check((app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).areNotificationsEnabled()) {
+            "Allow notifications for this app first. On some screens that is the only place Android lets the Stop button show."
+          }
           val res = AdbShellManager.exec("appops set ${app.packageName} SYSTEM_ALERT_WINDOW allow", 20)
           check(Settings.canDrawOverlays(app)) { "Android didn't allow drawing over other apps. ${DeviceTools.formatResult(res).trim()}" }
         }

@@ -43,6 +43,8 @@ class Snapshot(
   /** Front to back. */
   val windows: List<ScreenWindow>,
   val keyboard: Box? = null,
+  /** Android hides windows like our bar on some of its own screens, without telling us. */
+  val barHidden: Boolean = false,
 ) {
   val packageName get() = windows.firstOrNull()?.packageName.orEmpty()
 }

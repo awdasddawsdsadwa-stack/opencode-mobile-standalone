@@ -22,6 +22,16 @@ Pairing Wireless debugging in Settings > Phone access gives the agent Android's 
 * `/mcp` is an MCP server with `device_status`, `device_shell`, `device_list_dir`, `device_read_file`, `device_write_file`, `device_edit_file`, `device_search`, `device_logcat` and `device_screenshot`.
 * `adbsh '<command>'` does the same from scripts and returns the command's exit code.
 
+### Phone control (optional)
+Turned on in Settings > Phone control, and needs phone access. The agent uses the phone like a person: it reads the screen and taps, types, scrolls, pinches, rotates or drags (`PhoneTools.kt`, served by the shell helper at `/phone`).
+- **Eyesight test.** The `setup` tool sends a picture of a random number. A model that reads it back gets screenshots plus the screen's text, any other gets text only. The result is remembered per model.
+- **Assistant panel.** Opens over any app by voice or typing, from the Home button (as the default assistant), a quick settings button, or the app. It uses its own `phone` agent, which has the phone tools and web search but no shell and no file access.
+- **The bar.** Shows each step, with Stop. The tools refuse to run unless the bar is on screen and answering.
+- **Rules in the tools, not the prompt.** Payments, deletions and installs ask the user. Password fields, permission prompts and this app itself are off limits. `input` in `device_shell` is blocked, since it would get around all of that.
+
+### Notifications
+Finished, questions, approvals and errors are sent by native code. The helper follows the engine's event stream, because Android pauses the app itself in the background. Each kind can be switched off in Settings.
+
 ### What the agent is told
 On start the app updates one marked block in `~/.config/opencode/AGENTS.md`, its own entry in `opencode.json`, and the `android-device` skill. Anything you add around them is kept, and a config that can't be parsed is left untouched.
 

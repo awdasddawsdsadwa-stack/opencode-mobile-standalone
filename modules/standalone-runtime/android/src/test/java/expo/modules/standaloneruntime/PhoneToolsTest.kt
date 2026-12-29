@@ -37,15 +37,18 @@ class PhoneToolsTest {
     override fun setText(node: UiNode, text: String): Boolean { log.add("text $text"); return true }
     override fun key(name: String): Boolean { log.add("key $name"); return true }
     override fun submit(node: UiNode?): Boolean { log.add("submit"); return true }
-    override fun apps() = listOf(AppInfo("Clock", "com.clock", "com.clock/.A"), AppInfo("Messages", "com.sms", "com.sms/.A"), AppInfo("Messenger", "com.fb", "com.fb/.A"), AppInfo("OpenCode", "me", "me/.A"))
+    var installed = false
+    override fun warm() = Unit
+    override fun apps(refresh: Boolean) = (if (refresh) listOf(AppInfo("Brand New", "com.fresh", "com.fresh/.A")).also { installed = true } else emptyList()) + listOf(AppInfo("Clock", "com.clock", "com.clock/.A"), AppInfo("Messages", "com.sms", "com.sms/.A"), AppInfo("Messenger", "com.fb", "com.fb/.A"), AppInfo("OpenCode", "me", "me/.A"))
     override fun openApp(app: AppInfo) { log.add("open ${app.packageName}"); pkg = app.packageName }
     override fun openLink(url: String): String? { log.add("link $url"); return null }
     override fun settle(quietMs: Long, timeoutMs: Long) = Unit
   }
 
   private val screen = FakeScreen()
-  private val state = ControlState().apply { configure(JSONObject().put("enabled", true).put("model", "a/one")); barSeen(Box(200, 40, 500, 100)) }
-  private val tools = PhoneTools(screen, state, "me") { }
+  private val state = ControlState().apply { configure(JSONObject().put("enabled", true).put("model", "a/one")) }
+  private var shown = 0
+  private val tools = PhoneTools(screen, state, "me") { shown++; state.barSeen(Box(200, 40, 500, 100)) }
 
   private fun raw(name: String, args: String = "{}") = tools.call(name, JSONObject(args))
   private fun text(r: JSONObject) = r.getJSONArray("content").getJSONObject(0).getString("text")
@@ -85,6 +88,13 @@ class PhoneToolsTest {
     val again = raw("setup", """{"code":"00000"}""").let { if (images(it) == 0) return else it }
     val wrong = readPicture(again).map { if (it == '9') '0' else it + 1 }.joinToString("")
     assertTrue(call("setup", """{"code":"$wrong"}""").contains("can't see pictures"))
+  }
+
+  @Test fun otherAppsCannotWriteTheSettings() {
+    val file = File.createTempFile("control", ".json")
+    file.setWritable(true, false)
+    ControlState(file).configure(JSONObject().put("enabled", false))
+    assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(file.toPath())))
   }
 
   @Test fun theResultBelongsToOneModelAndSurvivesARestart() {
@@ -160,6 +170,8 @@ class PhoneToolsTest {
     assertEquals("open com.sms", screen.log.last())
     assertTrue(call("open", """{"app":"mess"}""").contains("Several apps"))
     assertTrue(call("open", """{"app":"Bank"}""").contains("No app called"))
+    call("open", """{"app":"brand new"}""")
+    assertEquals("one installed just now is found", "open com.fresh", screen.log.last())
     assertTrue(call("open", """{"url":"file:///data"}""").contains("Only https"))
   }
 
@@ -216,13 +228,31 @@ class PhoneToolsTest {
   }
 
   @Test fun nothingHappensWithoutTheBar() {
-    val quiet = ControlState().apply { configure(JSONObject().put("enabled", true)); setCanSee(false) }
+    val quiet = ControlState().apply { configure(JSONObject().put("enabled", true)); setCanSee(false); begin("x") }
     var asked = 0
     assertFalse(quiet.waitForBar(50) { asked++ })
     assertEquals(1, asked)
     assertTrue(quiet.waitForBar(2_000) { thread { Thread.sleep(30); quiet.barSeen(Box(0, 0, 10, 10)) } })
     quiet.barSeen(null)
     assertFalse("a hidden bar does not count", quiet.waitForBar(50) { })
+    // The bar of the last task is closing. Its final report must not vouch for the next one.
+    quiet.barSeen(Box(0, 0, 10, 10))
+    quiet.finish()
+    quiet.barSeen(Box(0, 0, 10, 10))
+    quiet.begin("next task")
+    assertFalse("left over from the last task", quiet.waitForBar(50) { })
+  }
+
+  @Test fun aQuestionBringsTheBarBack() {
+    ready()
+    var now = 1_000_000L
+    val s = ControlState(now = { now }).apply { configure(JSONObject().put("enabled", true)); begin("x"); barSeen(Box(0, 0, 9, 9)) }
+    val back = java.util.concurrent.CountDownLatch(1)
+    now += 5_000
+    val t = thread { s.ask("Sure?", listOf("Yes")) { back.countDown() } }
+    assertTrue(back.await(2, java.util.concurrent.TimeUnit.SECONDS))
+    s.stop()
+    t.join(1000)
   }
 
   @Test fun stopWorksAtOnceAndHolds() {

@@ -32,6 +32,12 @@ import java.util.concurrent.TimeoutException
 class AndroidScreen(private val shell: DeviceShell, private val ownPackage: String) : PhoneScreen {
   private var ui: UiAutomation? = null
   private var usedAt = 0L
+
+  /** When the screen last said it changed, and when we last did something to it. */
+  @Volatile private var changedAt = 0L
+  private var actedAt = 0L
+  /** The app that should make way for another one. */
+  private var leaving: String? = null
   private val idle = Executors.newSingleThreadScheduledExecutor { Thread(it, "screen-idle").apply { isDaemon = true } }
 
   init {
@@ -66,6 +72,7 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
     made.serviceInfo = made.serviceInfo.apply {
       flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
     }
+    made.setOnAccessibilityEventListener { changedAt = SystemClock.uptimeMillis() }
     ui = made
     return made
   }
@@ -103,9 +110,12 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
 
   override fun snapshot(): Snapshot {
     val a = automation()
-    // Android keeps what it last read. A screen that changed without saying so would come back stale.
-    if (Build.VERSION.SDK_INT >= 34) runCatching { a.clearCache() }
+    // Android keeps what it last read, and a changed screen can come back stale
+    // or with parts missing. Setting the service info is what empties it on
+    // versions before 14, which have no call for it.
+    runCatching { if (Build.VERSION.SDK_INT >= 34) a.clearCache() else a.serviceInfo = a.serviceInfo }
     var keyboard: Box? = null
+    var barSeen = false
     val found = mutableListOf<ScreenWindow>()
     val all = runCatching { a.windows }.getOrDefault(emptyList()).sortedByDescending { it.layer }
     val size = displaySize(all)
@@ -117,12 +127,13 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
       // The status and navigation bars. The open notification shade is much taller.
       if (w.type == AccessibilityWindowInfo.TYPE_SYSTEM && box.height < size.second * 3 / 10) {
         val root = w.root
+        if (root?.packageName == ownPackage) barSeen = true
         if (root == null || root.packageName == "com.android.systemui") continue
       }
       val root = w.root ?: continue
       val pkg = root.packageName?.toString().orEmpty()
       // Our own bar with the Stop button.
-      if (pkg == ownPackage && w.type == AccessibilityWindowInfo.TYPE_SYSTEM) continue
+      if (pkg == ownPackage && w.type == AccessibilityWindowInfo.TYPE_SYSTEM) { barSeen = true; continue }
       found.add(ScreenWindow(pkg, convert(root, budget, 0) ?: continue))
       // Whatever is behind a full-screen window can't be seen or touched.
       if (box.width >= size.first * 95 / 100 && box.height >= size.second * 85 / 100) break
@@ -130,7 +141,7 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
     if (found.isEmpty()) {
       a.rootInActiveWindow?.let { root -> convert(root, budget, 0)?.let { found.add(ScreenWindow(root.packageName?.toString().orEmpty(), it)) } }
     }
-    return Snapshot(size.first, size.second, found, keyboard)
+    return Snapshot(size.first, size.second, found, keyboard, barHidden = !barSeen)
   }
 
   private fun displaySize(windows: List<AccessibilityWindowInfo>): Pair<Int, Int> {
@@ -199,7 +210,27 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
     return Picture(out.toByteArray())
   }
 
+  override fun warm() {
+    automation()
+    apps()
+  }
+
+  private fun acted(switchesApp: Boolean = false) {
+    leaving = if (switchesApp) front() else null
+    actedAt = SystemClock.uptimeMillis()
+  }
+
+  private fun front() = automation().rootInActiveWindow?.packageName?.toString()
+
   override fun settle(quietMs: Long, timeoutMs: Long) {
+    // First let the action take effect: right after a tap the old screen is still quiet.
+    if (actedAt != 0L) {
+      val from = leaving
+      val until = actedAt + if (from != null) SWITCH_MS else REACT_MS
+      while (SystemClock.uptimeMillis() < until && (changedAt < actedAt || from != null && front() == from)) SystemClock.sleep(25)
+      actedAt = 0
+      leaving = null
+    }
     // A video or a blinking cursor never goes quiet; the limit is the normal way out then.
     try {
       automation().waitForIdle(quietMs, timeoutMs)
@@ -211,6 +242,7 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
 
   override fun perform(gesture: Gesture) {
     val a = automation()
+    acted()
     val fingers = gesture.paths.size
     val ids = Array(fingers) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
     val spots = Array(fingers) { MotionEvent.PointerCoords().apply { pressure = 1f; size = 1f } }
@@ -252,15 +284,20 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
 
   private fun handle(node: UiNode) = node.handle as? AccessibilityNodeInfo
 
-  override fun click(node: UiNode): Boolean = handle(node)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+  override fun click(node: UiNode): Boolean {
+    acted()
+    return handle(node)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+  }
 
   override fun setText(node: UiNode, text: String): Boolean {
+    acted()
     val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
     val target = automation().findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable && !it.isPassword } ?: handle(node) ?: return false
     return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
   }
 
   override fun submit(node: UiNode?): Boolean {
+    acted()
     if (Build.VERSION.SDK_INT >= 30) {
       val target = automation().findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: node?.let { handle(it) }
       if (target?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) == true) return true
@@ -275,7 +312,12 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
     }
   }
 
-  override fun key(name: String): Boolean = when (name) {
+  override fun key(name: String): Boolean {
+    acted(switchesApp = name == "home" || name == "recents")
+    return press(name)
+  }
+
+  private fun press(name: String): Boolean = when (name) {
     "back" -> automation().performGlobalAction(1)
     "home" -> automation().performGlobalAction(2)
     "recents" -> automation().performGlobalAction(3)
@@ -300,8 +342,9 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
   private var appsAt = 0L
   private var appList: List<AppInfo> = emptyList()
 
-  override fun apps(): List<AppInfo> {
-    if (appList.isNotEmpty() && SystemClock.uptimeMillis() - appsAt < 5 * 60_000) return appList
+  @Synchronized
+  override fun apps(refresh: Boolean): List<AppInfo> {
+    if (!refresh && appList.isNotEmpty() && SystemClock.uptimeMillis() - appsAt < 5 * 60_000) return appList
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     appList = runCatching {
       val pm = context!!.packageManager
@@ -319,18 +362,23 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
   }
 
   override fun openApp(app: AppInfo) {
+    acted()
     // The flags a launcher uses, so an app that is already open comes back as it was.
     val res = shell.exec("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n ${DeviceTools.quote(app.component)}", 20)
     check(res.exitCode == 0 && "Error" !in res.stdout + res.stderr) { "Could not open ${app.label}: ${DeviceTools.formatResult(res).trim().take(200)}" }
   }
 
   override fun openLink(url: String): String? {
+    acted()
     val res = shell.exec("am start -W -a android.intent.action.VIEW -d ${DeviceTools.quote(url)}", 20)
     return if (res.exitCode == 0 && "Error" !in res.stdout + res.stderr) null else "Nothing on this phone could open that link."
   }
 
   private companion object {
     const val IDLE_MS = 90_000L
+    /** How long something may take to react before it counts as having done nothing. */
+    const val REACT_MS = 800L
+    const val SWITCH_MS = 1_500L
     const val MAX_NODES = 1_500
     const val MAX_DEPTH = 50
   }

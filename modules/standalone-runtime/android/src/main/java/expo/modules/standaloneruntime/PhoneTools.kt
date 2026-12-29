@@ -3,6 +3,7 @@ package expo.modules.standaloneruntime
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
+import kotlin.concurrent.thread
 
 class Picture(val jpeg: ByteArray)
 
@@ -21,7 +22,10 @@ interface PhoneScreen {
   fun setText(node: UiNode, text: String): Boolean
   fun key(name: String): Boolean
   fun submit(node: UiNode?): Boolean
-  fun apps(): List<AppInfo>
+  /** Launcher apps. The list is kept for a while; [refresh] reads it again. */
+  fun apps(refresh: Boolean = false): List<AppInfo>
+  /** Do the slow first-time work while the model is still thinking. */
+  fun warm()
   fun openApp(app: AppInfo)
   fun openLink(url: String): String?
   /** Wait until the screen stops changing. */
@@ -89,6 +93,7 @@ Every action returns the new screen, so don't call screen after it. Arguments en
       if (name == "setup") return setup(args)
       if (state.canSee() == null) return fail("Call setup({}) first. It finds out whether you can see screenshots.")
       screen.blocked()?.let { return fail(it) }
+      state.begin("Starting")
       if (!state.waitForBar(8_000, showBar)) return fail(NO_BAR)
       if (name == "steps") return steps(args)
       act(name, args)?.let { return fail(it) }
@@ -141,6 +146,11 @@ Every action returns the new screen, so don't call screen after it. Arguments en
   // --- Eyesight ---
 
   private fun setup(args: JSONObject): JSONObject {
+    state.begin("Getting ready")
+    thread(isDaemon = true, name = "warm-up") {
+      runCatching { showBar() }
+      runCatching { screen!!.warm() }
+    }
     if (args.optBoolean("retest")) { state.setCanSee(null); code = null; tries = 0 }
     state.canSee()?.let { return text(ready(it)) }
     val given = args.optString("code").filter { it.isDigit() }
@@ -186,6 +196,7 @@ Every action returns the new screen, so don't call screen after it. Arguments en
     var snap = screen.snapshot()
     var tries = 0
     while (snap.packageName == ownPackage && tries++ < 8) { Thread.sleep(200); snap = screen.snapshot() }
+    state.barHidden(snap.barHidden)
     val described = ScreenText.of(snap, scale(snap))
     last = described
     val header = "App: ${snap.packageName.ifEmpty { "unknown" }}" + if (snap.keyboard != null) " (keyboard open)" else ""
@@ -216,15 +227,14 @@ Every action returns the new screen, so don't call screen after it. Arguments en
     }
     val label = target?.label.orEmpty()
     if (!ControlRules.needsApproval(label)) return null
-    return when (state.ask("Tap “${label.take(60)}” in ${appName(packageName)}?", listOf("Allow", "Don't"))) {
+    return when (state.ask("Tap “${label.take(60)}” in ${appName(packageName)}?", listOf("Allow", "Don't"), showBar = showBar)) {
       "Allow" -> null
       null -> "“$label” needs the user's OK and nobody answered. Leave it, and tell them what is waiting."
       else -> "The user said no to “$label”. Don't try it another way. Ask what they want instead."
     }
   }
 
-  private val names by lazy { runCatching { screen!!.apps().associate { it.packageName to it.label } }.getOrDefault(emptyMap()) }
-  private fun appName(pkg: String) = names[pkg] ?: pkg
+  private fun appName(pkg: String) = runCatching { screen!!.apps().firstOrNull { it.packageName == pkg }?.label }.getOrNull() ?: pkg
 
   private fun tap(args: JSONObject): String? {
     val now = last ?: return "Call screen({}) first."
@@ -396,7 +406,8 @@ Every action returns the new screen, so don't call screen after it. Arguments en
     }
     val wanted = args.optString("app").trim()
     if (wanted.isEmpty()) return "Pass app or url."
-    val found = findApps(screen!!.apps(), wanted)
+    // It may have been installed a moment ago.
+    val found = findApps(screen!!.apps(), wanted).ifEmpty { findApps(screen.apps(refresh = true), wanted) }
     val app = found.singleOrNull()
       ?: return if (found.isEmpty()) "No app called “$wanted”. Try another name, or look in the app drawer." else "Several apps match “$wanted”: ${found.take(8).joinToString { "${it.label} (${it.packageName})" }}. Pass one of these package names."
     if (app.packageName == ownPackage) return "You can't control the app you run in."
@@ -422,7 +433,7 @@ Every action returns the new screen, so don't call screen after it. Arguments en
     if (question.isEmpty()) return "Missing 'question'."
     val given = args.optJSONArray("options")?.let { o -> (0 until o.length()).map { o.optString(it) }.filter { it.isNotBlank() }.take(4) }.orEmpty()
     state.begin("Waiting for you")
-    val reply = state.ask(question, given.ifEmpty { listOf("Yes", "No") }) ?: return "The user didn't answer. Stop here and say what you need from them."
+    val reply = state.ask(question, given.ifEmpty { listOf("Yes", "No") }, showBar = showBar) ?: return "The user didn't answer. Stop here and say what you need from them."
     answer = "The user answered: $reply"
     return null
   }

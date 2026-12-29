@@ -1,9 +1,14 @@
 package expo.modules.standaloneruntime
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -52,8 +57,12 @@ class ControlBar : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    when (intent?.action) {
+      ACTION_STOP -> { stop(); return START_NOT_STICKY }
+      ACTION_ANSWER -> { answer(intent.getIntExtra("id", 0), intent.getStringExtra("value").orEmpty()); return START_NOT_STICKY }
+    }
     // Up before the helper's first action, which waits for it.
-    holdUntil = System.currentTimeMillis() + 10_000
+    holdUntil = System.currentTimeMillis() + 30_000
     Assistant.panel?.finish()
     showStep("Starting", dock)
     return START_NOT_STICKY
@@ -63,6 +72,8 @@ class ControlBar : Service() {
     poll.shutdownNow()
     Assistant.unlisten(onState)
     hide()
+    notices.cancel(NOTICE)
+    notices.cancel(QUESTION)
     super.onDestroy()
   }
 
@@ -74,10 +85,15 @@ class ControlBar : Service() {
     val active = state?.optBoolean("active") == true
     main.post {
       when {
-        question != null -> { wasActive = true; showQuestion(question) }
-        active -> { wasActive = true; Assistant.panel?.finish(); showStep(state!!.optString("step"), state.optString("dock", "top")) }
+        question != null -> { wasActive = true; showQuestion(question); askInShade(question, state.optBoolean("hidden")) }
+        active -> {
+          wasActive = true
+          Assistant.panel?.finish()
+          showStep(state!!.optString("step"), state.optString("dock", "top"))
+          stepInShade(state.optString("step"), state.optBoolean("hidden"))
+        }
         now < holdUntil && !wasActive -> Unit
-        now < replyUntil -> Unit
+        now < replyUntil -> clearShade()
         else -> { hide(); stopSelf() }
       }
     }
@@ -91,6 +107,57 @@ class ControlBar : Service() {
     } else if (s.phase == Assistant.Phase.WORKING) {
       replyUntil = 0
     }
+  }
+
+  // --- The notification shade. Android hides the bar on some of its own
+  // screens, such as Settings, so Stop and questions are always here too. ---
+
+  private val notices by lazy { getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager }
+  private var noticed = ""
+
+  /** [loud] drops down over the screen. Only where the bar is hidden: both at once would cover each other's buttons. */
+  private fun notice(what: String, id: Int, loud: Boolean, build: Notification.Builder.() -> Unit) {
+    if ("$what/$loud" == noticed) return
+    noticed = "$what/$loud"
+    val channel = if (loud) CHANNEL else QUIET
+    if (Build.VERSION.SDK_INT >= 26 && notices.getNotificationChannel(channel) == null) {
+      val importance = if (loud) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_LOW
+      notices.createNotificationChannel(
+        NotificationChannel(channel, if (loud) "Phone control, when the bar is hidden" else "Phone control", importance).apply { setSound(null, null) },
+      )
+    }
+    val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel) else @Suppress("DEPRECATION") Notification.Builder(this).setPriority(if (loud) Notification.PRIORITY_HIGH else Notification.PRIORITY_LOW)
+    notices.notify(id, b.setSmallIcon(R.drawable.oc_chat).setColor(ui.accent).setOngoing(true).apply(build).build())
+  }
+
+  private fun button(label: String, request: Int, intent: Intent): Notification.Action {
+    val tap = PendingIntent.getService(this, request, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    return Notification.Action.Builder(Icon.createWithResource(this, R.drawable.oc_stop), label, tap).build()
+  }
+
+  private val stopButton get() = button("Stop", 0, Intent(this, ControlBar::class.java).setAction(ACTION_STOP))
+
+  private fun stepInShade(step: String, loud: Boolean) = notice("step:$step", NOTICE, loud) {
+    notices.cancel(QUESTION)
+    setContentTitle("Using your phone").setContentText(step).setOnlyAlertOnce(true).addAction(stopButton)
+  }
+
+  private fun askInShade(q: JSONObject, loud: Boolean) = notice("ask:${q.optInt("id")}", QUESTION, loud) {
+    setContentTitle(q.optString("text")).setStyle(Notification.BigTextStyle().bigText("The assistant is waiting for your answer."))
+    val options = q.optJSONArray("options") ?: JSONArray()
+    // Android shows three buttons. The bar has them all.
+    for (i in 0 until minOf(options.length(), 2)) {
+      val value = options.optString(i)
+      addAction(button(value, i + 1, Intent(this@ControlBar, ControlBar::class.java).setAction(ACTION_ANSWER).putExtra("id", q.optInt("id")).putExtra("value", value)))
+    }
+    addAction(stopButton)
+  }
+
+  private fun clearShade() {
+    if (noticed.isEmpty()) return
+    noticed = ""
+    notices.cancel(NOTICE)
+    notices.cancel(QUESTION)
   }
 
   // --- Drawing. Main thread only. ---
@@ -196,5 +263,14 @@ class ControlBar : Service() {
     view = null
     shown = ""
     area = null
+  }
+
+  private companion object {
+    const val CHANNEL = "phone_control"
+    const val QUIET = "phone_control_quiet"
+    const val NOTICE = 40962
+    const val QUESTION = 40963
+    const val ACTION_STOP = "expo.modules.standaloneruntime.control.STOP"
+    const val ACTION_ANSWER = "expo.modules.standaloneruntime.control.ANSWER"
   }
 }
