@@ -3,21 +3,14 @@ import { View, Text, useColorScheme, Platform, type ImageStyle, type StyleProp, 
 import { useMarkdown, Renderer } from "react-native-marked"
 import { CodeBlock } from "./CodeBlock"
 import { MarkdownImage } from "./MarkdownImage"
+import { splitBold } from "../../lib/bold"
 import { extractSingleUrl, openLink, splitTextWithUrls } from "./links"
 import { getTheme, type Theme } from "../../lib/theme"
 import { useTheme } from "../../stores/theme"
 
-// react-native-marked's base Renderer hardcodes `selectable` on every plain
-// text node it produces (text/strong/em/del/heading/codespan). On Android,
-// selectable <Text> nested inside a FlatList row has a long-standing,
-// still-unresolved RN bug (facebook/react-native#46999, a reopened
-// regression of #28952's fix) where the underlying view's selectable state
-// — and, per our own diff-scroll flow (issue #104), its exposure to the
-// accessibility tree Maestro/UiAutomator reads from — never gets applied
-// correctly. Chat messages here are rendered as rows of the session screen's
-// own FlatList (app/session/[id].tsx), so every markdown text node hits
-// this. Code content is still copyable via CodeBlock's explicit Copy
-// button, so dropping `selectable` on plain text costs little.
+// Text of a paragraph, list item or heading is one selectable <Text>: hold a
+// word to select it, then drag. Only that outer node is selectable; the spans
+// inside it (bold, code, links) belong to its selection.
 // Exported so the key generation can be driven directly (repro/verification
 // harness, issue #255) without rendering the component.
 export class CustomRenderer extends Renderer {
@@ -25,10 +18,15 @@ export class CustomRenderer extends Renderer {
   // links: a URL inside backticks (codespan) and a bare URL GFM autolink
   // missed (text). The Parser passes the link style to link() itself.
   private linkStyle?: TextStyle
+  // The outer node needs the text style too, not just the spans inside it:
+  // Android measured it with its own default line height and cut off the last
+  // line of any paragraph that mixed text and code.
+  private baseStyle?: TextStyle
 
-  constructor(linkStyle?: TextStyle) {
+  constructor(linkStyle?: TextStyle, baseStyle?: TextStyle) {
     super()
     this.linkStyle = linkStyle
+    this.baseStyle = baseStyle
   }
 
   // Base Renderer generates every React key via github-slugger, slugging the
@@ -48,9 +46,9 @@ export class CustomRenderer extends Renderer {
     return `markdown-key-${this.keyCounter++}`
   }
 
-  private plainText(children: string | ReactNode[], styles?: StyleProp<TextStyle>): ReactNode {
+  private plainText(children: string | ReactNode[], styles?: StyleProp<TextStyle>, selectable = false): ReactNode {
     return (
-      <Text key={this.getKey()} style={styles}>
+      <Text key={this.getKey()} style={styles} selectable={selectable}>
         {children}
       </Text>
     )
@@ -71,7 +69,12 @@ export class CustomRenderer extends Renderer {
     // link node instead of leaving it inert. The Parser also calls text()
     // with an already-rendered array (paragraph wrapper) — pass that through
     // untouched, its link tokens are already link nodes.
-    if (typeof text !== "string") return this.plainText(text, styles)
+    if (typeof text !== "string") return this.plainText(text, [this.baseStyle, styles], true)
+    // Bold the parser left as raw asterisks, usually a stray space the model put inside them.
+    const spans = splitBold(text)
+    if (spans.some((span) => span.bold)) {
+      return spans.map((span) => (span.bold ? this.strong(span.text, { ...styles, fontWeight: "700" }) : this.text(span.text, styles)))
+    }
     const segments = splitTextWithUrls(text)
     if (!segments.some((segment) => segment.url)) return this.plainText(text, styles)
     return segments.map((segment) =>
@@ -106,7 +109,21 @@ export class CustomRenderer extends Renderer {
   }
 
   heading(text: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return this.plainText(text, styles)
+    return this.plainText(text, styles, true)
+  }
+
+  // The library puts no space after a list, or between its items.
+  list(ordered: boolean, li: ReactNode[], listStyle?: ViewStyle, textStyle?: TextStyle, startIndex?: number): ReactNode {
+    const items = li.map((item, i) => (
+      <View key={i} style={{ marginBottom: i < li.length - 1 ? 6 : 0 }}>
+        {item}
+      </View>
+    ))
+    return (
+      <View key={this.getKey()} style={{ marginBottom: 12 }}>
+        {super.list(ordered, items, listStyle, textStyle, startIndex)}
+      </View>
+    )
   }
 
   codespan(text: string, styles?: TextStyle): ReactNode {
@@ -135,6 +152,8 @@ export class CustomRenderer extends Renderer {
 
 const mono = Platform.OS === "ios" ? "Menlo" : "monospace"
 
+const LINE_HEIGHT = 25
+
 // Marked styles built from the active theme preset (issue #292: exported
 // so regression tests assert the real shipped styles). Inline code fill is
 // the preset's translucent markdownCodeBg overlay, which reads correctly
@@ -142,8 +161,8 @@ const mono = Platform.OS === "ios" ? "Menlo" : "monospace"
 // requirement from #292.
 export function createMarkedTheme(t: Theme) {
   return {
-    text: { color: t.textStrong, fontSize: 16, lineHeight: 25 },
-    paragraph: { marginTop: 0, marginBottom: 12 },
+    text: { color: t.textStrong, fontSize: 16, lineHeight: LINE_HEIGHT },
+    paragraph: { marginTop: 0, marginBottom: 12, paddingVertical: 0 },
     h1: { fontSize: 22, fontWeight: "700" as const, color: t.textStrong, marginBottom: 8, marginTop: 12 },
     h2: { fontSize: 19, fontWeight: "600" as const, color: t.markdownH2, marginBottom: 6, marginTop: 10 },
     h3: { fontSize: 16, fontWeight: "600" as const, color: t.textStrong, marginBottom: 4, marginTop: 8 },
@@ -169,14 +188,14 @@ export function createMarkedTheme(t: Theme) {
       backgroundColor: t.markdownCodeBg,
       color: t.interactive,
       fontFamily: mono,
-      fontSize: 13,
-      paddingHorizontal: 4,
-      paddingVertical: 1,
-      borderRadius: 3,
+      fontSize: 14,
+      // Same as the text around it, or lines with code come out taller than
+      // Android measured. Padding does nothing on a span inside text.
+      lineHeight: LINE_HEIGHT,
       borderWidth: 0,
     },
-    list: { marginBottom: 4 },
-    li: { marginBottom: 2 },
+    list: { marginBottom: 0 },
+    li: { color: t.textStrong, fontSize: 16, lineHeight: LINE_HEIGHT },
     hr: { backgroundColor: t.borderWeak, height: 1, marginVertical: 12 },
     strong: { fontWeight: "700" as const },
     em: { fontStyle: "italic" as const },
@@ -205,7 +224,7 @@ export function Markdown({ children }: Props) {
   // renderer to `children` restarts the key counter per parse, so keys are
   // deterministic (and stable) for a given value, while re-renders with an
   // unchanged value stay memoized instead of creating a new renderer.
-  const renderer = useMemo(() => new CustomRenderer(theme.link), [children, theme.link])
+  const renderer = useMemo(() => new CustomRenderer(theme.link, theme.text), [children, theme.link, theme.text])
 
   // react-native-marked's default <RNMarkdown> export renders blocks inside a
   // FlatList. Chat messages are rendered inside app/session/[id].tsx's own

@@ -44,6 +44,7 @@ export interface AdbStatus {
   /** Tools run in their own process, so they work while the app is paused. */
   background?: boolean
   paired?: boolean
+  usbDebugging?: boolean
   lastError: string | null
 }
 
@@ -116,6 +117,8 @@ interface StandaloneRuntimeNative {
   disconnectAdb(): Promise<boolean>
   /** Switch phone access on again without pairing, if this phone was paired before. */
   turnOnPhoneAccess(): Promise<AdbStatus>
+  /** Keeps phone access running when Wi-Fi drops. Needs phone access. */
+  enableUsbDebugging(): Promise<AdbStatus>
   isBackgroundAllowed(): Promise<boolean>
   requestBackground(): Promise<boolean>
   openAppSettings(): Promise<boolean>

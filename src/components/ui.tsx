@@ -69,6 +69,17 @@ export function IconButton({
   )
 }
 
+/** Small text button with an icon, for actions under content. */
+export function TextAction({ icon, label, onPress, testID }: { icon: IconName; label: string; onPress: () => void; testID?: string }) {
+  const { theme, s } = useStyles()
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" testID={testID} hitSlop={{ top: 4, bottom: 4 }} style={({ pressed }) => [s.textAction, pressed && s.pressed]}>
+      <Ionicons name={icon} size={16} color={theme.textWeak} />
+      <Text style={s.textActionLabel}>{label}</Text>
+    </Pressable>
+  )
+}
+
 export function Button({
   title,
   onPress,
@@ -314,6 +325,8 @@ const createStyles = (t: Theme) =>
     pressed: { opacity: 0.6 },
     disabled: { opacity: 0.4 },
     iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+    textAction: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 38, paddingHorizontal: 10 },
+    textActionLabel: { fontSize: 13, color: t.textWeak },
     button: {
       minHeight: 44,
       paddingHorizontal: 18,

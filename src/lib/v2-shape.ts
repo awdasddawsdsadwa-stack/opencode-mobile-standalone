@@ -832,8 +832,14 @@ export class V2EventTranslator {
         return [ev("session.created", { info: toSession(d as unknown as V2SessionInfo) })]
       }
 
+      case "session.renamed": {
+        // Only the new title, not the whole session.
+        const id = d.sessionID ?? d.id
+        if (!id || typeof d.title !== "string") return []
+        return [ev("session.renamed", { sessionID: id, title: d.title })]
+      }
+
       case "session.updated":
-      case "session.renamed":
       case "session.moved":
       case "session.forked": {
         if (!d.id) return []

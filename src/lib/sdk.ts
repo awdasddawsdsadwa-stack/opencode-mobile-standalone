@@ -839,7 +839,8 @@ function createV2Client(config: ClientConfig) {
       revert: async (sessionID: string, messageID: string): Promise<Session> => {
         await request(config, `/api/session/${sessionID}/revert/stage`, {
           method: "POST",
-          body: JSON.stringify({ messageID }),
+          // Chat only. Restoring files would need git, which phones lack, and must never be a surprise.
+          body: JSON.stringify({ messageID, files: false }),
         })
         return getSession(sessionID)
       },

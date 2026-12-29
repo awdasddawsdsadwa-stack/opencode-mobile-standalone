@@ -15,7 +15,7 @@ import kotlin.system.exitProcess
  * the user was in another app. This process does not belong to the app, so
  * pausing or killing the app doesn't touch it. It also runs commands directly,
  * so it keeps working when Wi-Fi or Wireless debugging goes away, until the
- * phone restarts.
+ * phone restarts or debugging is switched off.
  *
  * Started over adb with `app_process`, which runs [main] from our own APK.
  */
@@ -99,12 +99,15 @@ object ShellHelper {
 
   const val PORT = AdbShellBridgeServer.BRIDGE_PORT
 
-  /** Start detached from adb: its own session, and out of adbd's cgroups, which Android kills as a group. */
+  /**
+   * Start in its own session, so closing the adb connection doesn't end it. It
+   * stays in the debug service's process group, which only the system may
+   * leave, so it does end if Android stops that service.
+   */
   fun launchCommand(apk: String, packageName: String, token: String, version: String): String {
     val q = DeviceTools.Companion::quote
-    val leave = "for g in /dev/memcg/apps /dev/cg2_bpf /acct /sys/fs/cgroup; do { echo \$\$ > \$g/cgroup.procs; } 2>/dev/null; done; "
     val run = "exec app_process /system/bin --nice-name=opencode_helper ${ShellHelper::class.java.name} ${q(version)} ${q(packageName)} ${q(apk)}"
-    return "$TOKEN_ENV=${q(token)} CLASSPATH=${q(apk)} setsid sh -c ${q(leave + run)} </dev/null >$LOG 2>&1 &"
+    return "$TOKEN_ENV=${q(token)} CLASSPATH=${q(apk)} setsid sh -c ${q(run)} </dev/null >$LOG 2>&1 &"
   }
 
   /** The running helper's details, or null when there is none that knows our token. */

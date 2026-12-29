@@ -1209,7 +1209,7 @@ export default function SessionScreen() {
             cleaned up by the next prompt. */}
         {revertMessageID && (
           <View style={[s.banner, s.bannerRevert]}>
-            <Text style={s.bannerText}>{t("session.banners.reverted")}</Text>
+            <Text style={[s.bannerText, s.bannerTextCol]}>{t("session.banners.reverted")}</Text>
             <TouchableOpacity
               onPress={() => {
                 unrevertSession()

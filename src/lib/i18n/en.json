@@ -95,7 +95,7 @@
       "reconnecting": "Reconnecting… (attempt {{attempt}})",
       "lastError": "Last error: {{error}}",
       "connected": "Connected ✓",
-      "reverted": "Message reverted — resend to confirm",
+      "reverted": "Editing an earlier message. Sending it replaces everything after it. Files that were already changed stay changed.",
       "undo": "Undo",
       "dismiss": "Dismiss",
       "errorNextAction": "Check the server connection, then resend."

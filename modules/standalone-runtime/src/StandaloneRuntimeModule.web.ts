@@ -56,6 +56,7 @@ export default {
   connectAdb: unavailable as unknown as (host: string, port: number) => Promise<AdbStatus>,
   disconnectAdb: async () => false,
   turnOnPhoneAccess: unavailable as unknown as () => Promise<AdbStatus>,
+  enableUsbDebugging: unavailable as unknown as () => Promise<AdbStatus>,
   isBackgroundAllowed: async () => true,
   requestBackground: async () => false,
   openAppSettings: async () => false,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.provider.Settings
 import com.flyfishxu.kadb.Kadb
 import com.flyfishxu.kadb.shell.AdbShellStream
 import com.flyfishxu.kadb.cert.KadbCert
@@ -219,6 +220,12 @@ object AdbShellManager : DeviceShell {
     }
   }
 
+  fun enableUsbDebugging(): Map<String, Any?> {
+    val res = exec("settings put global adb_enabled 1", 15)
+    check(res.exitCode == 0) { DeviceTools.formatResult(res).ifBlank { "Android refused" } }
+    return getStatus()
+  }
+
   /** Switch phone access on again after [disconnect], if this phone is still paired. */
   fun turnOn(): Map<String, Any?> {
     appContext?.let { offMarker(it).delete() }
@@ -382,6 +389,8 @@ object AdbShellManager : DeviceShell {
       "uid" to (running?.optString("uid") ?: if (adb) cachedUid else null),
       // Tools survive the app being paused only when this is true.
       "background" to (running != null),
+      // With USB debugging also on, Android keeps the debug service (and the helper) running when Wi-Fi drops.
+      "usbDebugging" to (appContext?.let { Settings.Global.getInt(it.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1 } == true),
       "paired" to (appContext?.let { pairedMarker(it).exists() } == true),
       "lastError" to if (adb || running != null) null else lastError
     )

@@ -458,6 +458,16 @@ export const useEvents = create<EventsState>((set, get) => ({
               break
             }
 
+            case "session.renamed": {
+              const { sessionID, title } = props as { sessionID: string; title: string }
+              const rename = (s: Session) => (s.id === sessionID ? { ...s, title } : s)
+              useSessions.setState((state) => ({
+                sessions: state.sessions.map(rename),
+                currentSession: state.currentSession ? rename(state.currentSession) : null,
+              }))
+              break
+            }
+
             case "session.created": {
               const info = props.info as Session | undefined
               if (!info) break

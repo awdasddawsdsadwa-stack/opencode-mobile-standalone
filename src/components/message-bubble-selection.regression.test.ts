@@ -35,8 +35,8 @@ test("message actions are labelled buttons under the message", () => {
   assert.match(src, /\{onSelectText && hasSelectableContent\(parts\) && \(/)
   assert.match(src, /\{isUser && onEdit && \(/)
 
-  // Every action is an IconButton, which carries a spoken label and a full
-  // touch target, and acts on this message by id.
+  // Every action is a TextAction: the word is on screen, because icons alone
+  // went unnoticed. Each acts on this message by id.
   for (const [id, handler] of [
     ["message-copy", "void copy()"],
     ["message-select-text", "onSelectText(message.id)"],
@@ -44,9 +44,9 @@ test("message actions are labelled buttons under the message", () => {
   ]) {
     const line = src.split("\n").find((l) => l.includes(`testID={\`${id}-\${message.id}\`}`))
     assert.ok(line, `${id} button exists`)
-    assert.ok(line.includes("<IconButton"), `${id} is an IconButton`)
+    assert.ok(line.includes("<TextAction"), `${id} is a TextAction`)
     assert.ok(line.includes(`onPress={() => ${handler}}`), `${id} calls its handler`)
-    assert.match(line, /label=\{/, `${id} has an accessible label`)
+    assert.match(line, /label=\{/, `${id} has a visible label`)
   }
 
   // Below the content, so a drag that starts in a code block never lands on them.
@@ -58,18 +58,13 @@ test("a multi-step answer has one set of actions, under its last step", () => {
   assert.match(src, /message\.finish !== "tool-calls"/)
 })
 
-test("message text is not inline-selectable on Android", () => {
-  const src = read("chat/MessageBubble.tsx")
-  assert.match(src, /selectable=\{Platform\.OS === "ios"\}/)
-  // No always-on selectable anywhere in the bubble body.
-  const code = src
-    .split("\n")
-    .filter((line) => !line.trim().startsWith("//"))
-    .join("\n")
-    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "") // JSX block comments mention selection
-    .replaceAll('selectable={Platform.OS === "ios"}', "")
-    .replaceAll("selectable={false}", "")
-  assert.ok(!code.includes("selectable"), "bubble text selects only through the sheet on Android")
+test("message text can be selected in place", () => {
+  assert.match(read("chat/MessageBubble.tsx"), /<LinkifiedText[^>]* selectable /)
+  const markdown = read("markdown/Markdown.tsx")
+  // One selectable node per paragraph, item or heading; spans inside belong to it.
+  assert.match(markdown, /plainText\(text, \[this\.baseStyle, styles\], true\)/)
+  assert.match(markdown, /heading\([^)]*\): ReactNode \{\s*return this\.plainText\(text, styles, true\)/)
+  assert.match(markdown, /selectable = false/, "inner spans are not selectable on their own")
 })
 
 test("the session screen wires the buttons to single-implementation handlers", () => {

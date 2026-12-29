@@ -158,7 +158,7 @@ Start with device_status({}). Arguments ending in ? are optional.
         "[ -x /data/local/tmp/re-tools/bin/git ] && echo developer_tools=installed || echo developer_tools=not installed",
       15,
     )
-    obj.put("user", st["uid"] ?: "uid=2000(shell)")
+    obj.put("user", st["uid"]?.toString()?.substringBefore(" gid") ?: "uid=2000(shell)")
     probe.stdout.lineSequence().forEach { line ->
       val i = line.indexOf('=')
       if (i > 0) obj.put(line.substring(0, i), line.substring(i + 1).trim())
@@ -297,8 +297,9 @@ Start with device_status({}). Arguments ending in ? are optional.
 
   private fun screenshot(): JSONObject {
     // base64 on the device: shell output is decoded as text, which would mangle PNG bytes.
-    val res = shell.exec("screencap -p | base64", 20)
+    val res = shell.exec("screencap -p | base64", 60)
     val data = res.stdout.filterNot { it.isWhitespace() }
+    if (res.exitCode == 124) return fail("The phone took too long to capture the screen. Try again in a moment.")
     if (res.exitCode != 0 || !data.startsWith("iVBOR")) {
       return fail("Could not capture the screen. It may be off, locked, or showing protected content. ${res.stderr.trim()}")
     }

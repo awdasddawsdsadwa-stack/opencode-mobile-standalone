@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Alert, AppState, ScrollView, StyleSheet, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Button, Field, Notice, Row, Section, StatusDot } from "../src/components/ui"
+import StandaloneRuntime from "../modules/standalone-runtime"
 import { useStandalone } from "../src/stores/standalone"
 import { useTheme } from "../src/stores/theme"
 
@@ -81,6 +82,15 @@ export default function PhoneAccessScreen() {
     }
   }
 
+  const stayOn = async () => {
+    try {
+      await StandaloneRuntime?.enableUsbDebugging()
+    } catch (err) {
+      Alert.alert("Couldn't turn on USB debugging", err instanceof Error ? err.message : String(err))
+    }
+    await refreshStatus()
+  }
+
   const install = async () => {
     setInstalling(true)
     try {
@@ -98,13 +108,20 @@ export default function PhoneAccessScreen() {
         <Row
           icon="phone-portrait-outline"
           title={adb.connected ? "Phone access is on" : "Phone access is off"}
-          subtitle={adb.connected ? (adb.background ? "Works while you use other apps, until the phone restarts" : "Works while this app is open") : (adb.lastError ?? "Pair Wireless debugging to turn it on")}
+          subtitle={adb.connected ? (adb.background ? "Works while you use other apps" : "Works while this app is open") : (adb.lastError ?? "Pair Wireless debugging to turn it on")}
           right={<StatusDot state={adb.connected ? "ok" : waiting ? "busy" : "off"} />}
         />
       </Section>
 
       {adb.connected ? (
-        <Button title="Turn off" onPress={() => void disconnectAdb()} />
+        <>
+          {adb.usbDebugging === false ? (
+            <Section footer="Android stops phone access when Wi-Fi drops, unless USB debugging is on too. A computer you plug in still has to be approved on this screen first.">
+              <Row icon="wifi-outline" title="Stay on without Wi-Fi" subtitle="Turns on USB debugging" chevron onPress={() => void stayOn()} testID="phone-access-stay-on" />
+            </Section>
+          ) : null}
+          <Button title="Turn off" onPress={() => void disconnectAdb()} />
+        </>
       ) : (
         <>
           <Section title="Turn it on">

@@ -190,6 +190,10 @@ class StandaloneRuntimeModule : Module() {
       }
     }
 
+    AsyncFunction("enableUsbDebugging") Coroutine { ->
+      withContext(Dispatchers.IO) { AdbShellManager.enableUsbDebugging() }
+    }
+
     // --- Running in the background ---
 
     AsyncFunction("isBackgroundAllowed") {

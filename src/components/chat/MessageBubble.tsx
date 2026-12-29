@@ -1,11 +1,11 @@
 import type { Theme } from "../../lib/theme"
 import { useTheme } from "../../stores/theme"
 import { memo, useMemo, useState } from "react"
-import { View, Text, Image, StyleSheet, ScrollView, Dimensions, Platform } from "react-native"
+import { View, Text, Image, StyleSheet, ScrollView, Dimensions } from "react-native"
 import * as Clipboard from "expo-clipboard"
 import { useTranslation } from "react-i18next"
 import { Markdown, LinkifiedText } from "../markdown"
-import { IconButton } from "../ui"
+import { TextAction } from "../ui"
 import { ToolGroup } from "./ToolGroup"
 import { ReasoningBlock } from "./ReasoningBlock"
 import type { Message, Part } from "../../lib/sdk"
@@ -78,10 +78,8 @@ export const MessageBubble = memo(
           )}
 
           {isUser
-            ? // Android: inline selection in a list row is unreliable (RN#46999),
-              // so user text selects through the "Select text" sheet. Bare URLs
-              // linkify through LinkifiedText (issue #284).
-              text.length > 0 && <LinkifiedText text={text} style={s.messageText} selectable={Platform.OS === "ios"} isDark={isDark} />
+            ? // Bare URLs linkify through LinkifiedText (issue #284).
+              text.length > 0 && <LinkifiedText text={text} style={s.messageText} selectable isDark={isDark} />
             : // In the order the agent produced them: text, then the tools it
               // ran, then what it said about the result.
               blocks.map((block) =>
@@ -99,7 +97,7 @@ export const MessageBubble = memo(
               successful one when reading history. */}
           {message.error?.message && (
             <View style={s.errorBlock}>
-              <Text style={s.errorBlockText} selectable={Platform.OS === "ios"}>
+              <Text style={s.errorBlockText} selectable>
                 {message.error.message}
               </Text>
             </View>
@@ -111,14 +109,14 @@ export const MessageBubble = memo(
             horizontal drags in code blocks and with text selection. */}
         {showActions && (
           <View style={[s.actions, isUser && s.actionsUser]}>
+            {isUser && onEdit && (
+              <TextAction icon="pencil-outline" label={t("chat.message.edit")} onPress={() => onEdit(message.id)} testID={`message-edit-${message.id}`} />
+            )}
             {text.length > 0 && (
-              <IconButton icon={copied ? "checkmark" : "copy-outline"} size={17} color={theme.textWeak} label={copied ? t("chat.message.copied") : t("chat.message.copy")} onPress={() => void copy()} testID={`message-copy-${message.id}`} />
+              <TextAction icon={copied ? "checkmark" : "copy-outline"} label={copied ? t("chat.message.copied") : t("chat.message.copy")} onPress={() => void copy()} testID={`message-copy-${message.id}`} />
             )}
             {onSelectText && hasSelectableContent(parts) && (
-              <IconButton icon="text-outline" size={18} color={theme.textWeak} label={t("chat.message.selectText")} onPress={() => onSelectText(message.id)} testID={`message-select-text-${message.id}`} />
-            )}
-            {isUser && onEdit && (
-              <IconButton icon="pencil-outline" size={17} color={theme.textWeak} label={t("chat.message.edit")} onPress={() => onEdit(message.id)} testID={`message-edit-${message.id}`} />
+              <TextAction icon="text-outline" label={t("chat.message.selectText")} onPress={() => onSelectText(message.id)} testID={`message-select-text-${message.id}`} />
             )}
           </View>
         )}
@@ -149,7 +147,7 @@ bubble: { maxWidth: "100%" },
 user: { alignItems: "flex-end", marginTop: 12, marginBottom: 4, marginLeft: 44 },
 userBody: { maxWidth: "100%", backgroundColor: t.surfaceInteractiveWeak, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
 assistant: { marginBottom: 2 },
-actions: { flexDirection: "row", alignItems: "center", marginLeft: -11, marginBottom: 6 },
+actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginLeft: -10, marginBottom: 6 },
 actionsUser: { marginLeft: 0, marginRight: -6, marginBottom: 0 },
 messageText: { fontSize: 16, lineHeight: 24, color: t.textStrong },
 errorBlock: { marginTop: 8, padding: 12, borderRadius: 14, backgroundColor: t.surfaceCritical },

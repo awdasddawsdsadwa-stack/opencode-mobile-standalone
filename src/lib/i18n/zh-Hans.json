@@ -95,7 +95,7 @@
       "reconnecting": "正在重新连接…（第 {{attempt}} 次尝试）",
       "lastError": "上次错误：{{error}}",
       "connected": "已连接 ✓",
-      "reverted": "消息已撤回 — 重新发送以确认",
+      "reverted": "正在编辑之前的消息。发送后会替换其后的所有内容。已更改的文件不会还原。",
       "undo": "撤销",
       "dismiss": "忽略",
       "errorNextAction": "请检查服务器连接，然后重新发送。"
