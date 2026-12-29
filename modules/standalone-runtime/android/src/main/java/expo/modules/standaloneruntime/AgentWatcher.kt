@@ -35,24 +35,39 @@ class AgentWatcher(private val onAlert: (Alert) -> Unit) {
     while (true) {
       val e = engine ?: return
       val started = System.currentTimeMillis()
-      // 2.x first: a 1.x engine answers that address with a web page, which follow() turns down.
-      if (!runCatching { follow(e, "/api/event") }.getOrDefault(false)) runCatching { follow(e, "/global/event") }
+      runCatching { follow(e, if (isV2(e)) "/api/event" else "/global/event") }
       wait = if (System.currentTimeMillis() - started > 30_000) 1_000L else (wait * 2).coerceAtMost(30_000)
       Thread.sleep(wait)
     }
   }
 
-  /** False when this engine has no such stream. */
-  private fun follow(e: Engine, path: String): Boolean {
-    val c = URL("http://127.0.0.1:${e.port}$path").openConnection() as HttpURLConnection
+  private fun open(e: Engine, path: String) = (URL("http://127.0.0.1:${e.port}$path").openConnection() as HttpURLConnection).apply {
+    connectTimeout = 5_000
+    setRequestProperty("Authorization", "Basic " + Base64.getEncoder().encodeToString("opencode:${e.password}".toByteArray()))
+  }
+
+  /**
+   * Late 1.x engines have the 2.x event address too, but leave approvals and
+   * questions out of it. Only a 2.x engine describes itself here in JSON.
+   */
+  private fun isV2(e: Engine): Boolean {
+    val c = open(e, "/api/info")
+    try {
+      c.readTimeout = 5_000
+      return c.responseCode == 200 && runCatching { JSONObject(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }) }.isSuccess
+    } finally {
+      c.disconnect()
+    }
+  }
+
+  private fun follow(e: Engine, path: String) {
+    val c = open(e, path)
     stream = c
     try {
-      c.connectTimeout = 5_000
       // The engine sends a heartbeat well within this.
       c.readTimeout = 60_000
       c.setRequestProperty("Accept", "text/event-stream")
-      c.setRequestProperty("Authorization", "Basic " + Base64.getEncoder().encodeToString("opencode:${e.password}".toByteArray()))
-      if (c.responseCode != 200 || c.contentType?.contains("event-stream") != true) return false
+      if (c.responseCode != 200 || c.contentType?.contains("event-stream") != true) return
       c.inputStream.bufferedReader().useLines { lines ->
         for (line in lines) {
           // Every streamed word is an event. Only parse the few that matter.
@@ -60,7 +75,6 @@ class AgentWatcher(private val onAlert: (Alert) -> Unit) {
           runCatching { read(JSONObject(line.substring(5).trim())) }.getOrNull()?.let { a -> runCatching { onAlert(a) } }
         }
       }
-      return true
     } finally {
       c.disconnect()
     }

@@ -64,11 +64,22 @@ async function share(options: AssistantOptions) {
   await StandaloneRuntime?.setAssistantOptions(JSON.stringify(options)).catch(() => {})
 }
 
-/** Before a message goes to the phone's own engine: an earlier Stop no longer applies. */
-export async function preparePhoneControl(model?: { providerID: string; modelID: string }) {
+interface PhoneChat {
+  session: string
+  directory?: string
+  agent?: string
+  model?: { providerID: string; modelID: string; variant?: string }
+}
+
+/**
+ * Before a message goes to the phone's own engine: an earlier Stop no longer
+ * applies, and if this chat uses the phone, native code carries it on in the
+ * bar over other apps.
+ */
+export async function preparePhoneControl(chat: PhoneChat) {
   if (!StandaloneRuntime || useAssistant.getState().status?.mode === "off") return
   if (useConnections.getState().activeConnection?.id !== BUILT_IN_ID) return
-  await StandaloneRuntime.preparePhoneControl(model ? `${model.providerID}/${model.modelID}` : "").catch(() => {})
+  await StandaloneRuntime.preparePhoneControl(JSON.stringify(chat)).catch(() => {})
 }
 
 /** True when the user switched approvals off for the phone's own engine and that is where this chat runs. */

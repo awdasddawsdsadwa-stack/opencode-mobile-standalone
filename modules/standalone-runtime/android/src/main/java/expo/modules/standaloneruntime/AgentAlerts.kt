@@ -1,7 +1,6 @@
 package expo.modules.standaloneruntime
 
 import android.Manifest
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -100,10 +99,10 @@ class AgentAlerts : Service() {
       notify(app, a.session, heading, body.ifBlank { fallback })
     }
 
-    private fun onScreen(): Boolean {
-      val me = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
-      return me.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-    }
+    /** The app itself is in front. Told by the app: Android's own answer lags behind and counts closing screens. */
+    @Volatile var appOpen = false
+
+    fun onScreen(): Boolean = appOpen || Assistant.panelOpen
 
     /** The assistant's answer, when neither its panel nor the bar can show it. */
     fun reply(app: Context, text: String) {

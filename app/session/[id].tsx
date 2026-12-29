@@ -47,7 +47,7 @@ import { lastUsedModel } from "../../src/lib/session-model"
 import { useEvents, refreshPending, resyncStatuses } from "../../src/stores/events"
 import { useConnections } from "../../src/stores/connections"
 import { useAuth } from "../../src/stores/auth"
-import { useCatalog } from "../../src/stores/catalog"
+import { useCatalog, modelToSend } from "../../src/stores/catalog"
 import { messagePartsToSelectableText } from "../../src/lib/message-text"
 import { isAtBottom, shouldAutoScroll, shouldShowScrollButton, transcriptSignature } from "../../src/lib/auto-scroll"
 import { MessageNavigation } from "../../src/lib/message-navigation"
@@ -661,7 +661,7 @@ export default function SessionScreen() {
     // Messages are queued server-side when the session is busy.
     // No need to abort - just send and it will be processed after current response.
     try {
-      await sendMessage(text, model || undefined, agent || undefined, files, variant || undefined)
+      await sendMessage(text, modelToSend(), agent || undefined, files, variant || undefined)
     } catch (err) {
       console.error("Send failed:", err)
       // Restore the user's text and attachments so their input isn't lost.

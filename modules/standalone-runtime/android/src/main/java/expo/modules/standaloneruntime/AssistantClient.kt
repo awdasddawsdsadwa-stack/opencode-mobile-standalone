@@ -14,6 +14,9 @@ import java.util.Base64
 class AssistantClient(private val base: String, password: String, private val directory: String) {
   class Failed(message: String) : Exception(message)
 
+  /** One thing said in the chat. */
+  data class Turn(val mine: Boolean, val text: String)
+
   /** [done] means the agent has stopped working on the last message. */
   class Progress(val reply: String, val done: Boolean, val error: String?)
 
@@ -43,12 +46,12 @@ class AssistantClient(private val base: String, password: String, private val di
     JSONObject(call("POST", scoped("/session"), JSONObject())).getString("id")
   }
 
-  fun send(session: String, text: String, model: JSONObject?) {
+  fun send(session: String, text: String, model: JSONObject?, agent: String = AGENT) {
     if (v2 == true) {
       call("POST", "/api/session/$session/prompt", JSONObject().put("text", text))
       return
     }
-    val body = JSONObject().put("agent", AGENT)
+    val body = JSONObject().put("agent", agent)
       .put("parts", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
     model?.let { body.put("model", JSONObject().put("providerID", it.getString("providerID")).put("modelID", it.getString("modelID"))) }
     model?.optString("variant")?.takeIf { it.isNotEmpty() }?.let { body.put("variant", it) }
@@ -80,6 +83,11 @@ class AssistantClient(private val base: String, password: String, private val di
     // 1.x names a chat after its date until it has a real title.
     return Chat(text("title").takeUnless { it.startsWith("New session") }.orEmpty(), text("parentID").isNotEmpty())
   }
+
+  /** The last things said, oldest first. */
+  fun transcript(session: String): List<Turn> =
+    if (v2 == true) turnsV2(JSONObject(call("GET", "/api/session/$session/message?order=desc&limit=40", null)).getJSONArray("data"))
+    else turnsV1(JSONArray(call("GET", scoped("/session/$session/message?limit=40"), null)))
 
   fun progress(session: String): Progress {
     if (v2 == true) {
@@ -125,6 +133,35 @@ class AssistantClient(private val base: String, password: String, private val di
     private fun texts(parts: JSONArray?): String = (0 until (parts?.length() ?: 0)).mapNotNull { parts!!.optJSONObject(it) }
       .filter { it.optString("type") == "text" && !it.optBoolean("synthetic") }.joinToString("") { it.optString("text") }.trim()
 
+    private const val MAX_TURNS = 12
+
+    /** Steps without words (tool calls) are left out, and one answer's steps are joined. */
+    private fun join(turns: List<Turn>): List<Turn> {
+      val out = mutableListOf<Turn>()
+      for (t in turns) {
+        if (t.text.isBlank()) continue
+        val before = out.lastOrNull()
+        if (before != null && !before.mine && !t.mine) out[out.size - 1] = Turn(false, before.text + "\n\n" + t.text) else out.add(t)
+      }
+      return out.takeLast(MAX_TURNS)
+    }
+
+    fun turnsV2(newestFirst: JSONArray): List<Turn> = join(
+      (newestFirst.length() - 1 downTo 0).map { newestFirst.getJSONObject(it) }.mapNotNull { m ->
+        when (m.optString("type")) {
+          "user" -> Turn(true, m.optString("text").trim())
+          "assistant" -> Turn(false, texts(m.optJSONArray("content")))
+          else -> null
+        }
+      },
+    )
+
+    fun turnsV1(messages: JSONArray): List<Turn> = join(
+      (0 until messages.length()).map { messages.getJSONObject(it) }.map { m ->
+        Turn(m.getJSONObject("info").optString("role") == "user", texts(m.optJSONArray("parts")))
+      },
+    )
+
     /** Newest first. Only the last thing said since the user's message counts as the reply. */
     fun readV2(messages: JSONArray, busy: Boolean): Progress {
       for (i in 0 until messages.length()) {
@@ -156,7 +193,9 @@ class AssistantClient(private val base: String, password: String, private val di
         .replace(Regex("""\[([^\]]+)]\([^)]*\)"""), "$1")
         .replace(Regex("""https?://\S+"""), "a link")
         .replace(Regex("""(?m)^\s*([#>*-]+|\d+\.)\s+"""), "")
-        .replace(Regex("[*_`~|]"), "")
+        .replace(Regex("[*`~|]"), "")
+        // Underscores mark emphasis around words, but belong to names like host_sdcard.
+        .replace(Regex("""(?<!\w)_+|_+(?!\w)"""), "")
         .replace(Regex("""[ \t]*\n+[ \t]*"""), "\n").trim()
       if (plain.length <= MAX_SPOKEN) return plain
       val cut = plain.take(MAX_SPOKEN)

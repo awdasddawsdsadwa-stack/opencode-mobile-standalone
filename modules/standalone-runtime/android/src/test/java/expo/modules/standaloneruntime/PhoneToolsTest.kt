@@ -40,6 +40,16 @@ class PhoneToolsTest {
     override fun click(node: UiNode): Boolean { log.add("click ${node.text}${node.hint}"); return true }
     override fun setText(node: UiNode, text: String): Boolean { log.add("text $text"); return true }
     override fun key(name: String): Boolean { log.add("key $name"); return true }
+    /** A slow phone: the list moves only after this many looks. */
+    var lag = 0
+    override fun scroll(node: UiNode, forward: Boolean): Boolean {
+      val p = pages ?: return false
+      val next = page + if (forward) 1 else -1
+      if (next !in p.indices) return false
+      if (lag > 0) { lag--; return true }
+      page = next
+      return true
+    }
     override fun submit(node: UiNode?): Boolean { log.add("submit"); return true }
     var installed = false
     override fun warm() = Unit
@@ -350,6 +360,7 @@ class PhoneToolsTest {
   }
 
   @Test fun spokenRepliesHaveNoMarkup() {
+    assertEquals("Saved to /host_sdcard now", AssistantClient.speakable("_Saved_ to `/host_sdcard` __now__"))
     assertEquals("Done. See the docs\nFirst\nSecond", AssistantClient.speakable("**Done.** See [the docs](https://x.y)\n\n- First\n- `Second`\n```\ncode\n```"))
     assertTrue(AssistantClient.speakable("One sentence here. ".repeat(100)).let { it.length <= 500 && it.endsWith(".") })
   }
@@ -390,8 +401,11 @@ class PhoneToolsTest {
         while (true) {
           val c = runCatching { socket.accept() }.getOrNull() ?: break
           val request = c.getInputStream().bufferedReader().readLine()
-          val sse = request.contains(" $path ")
-          c.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: ${if (sse) "text/event-stream" else "text/html"}\r\nConnection: close\r\n\r\n" + if (sse) "data: $line\n\n" else "<html>").toByteArray())
+          // Like opencode 1.19: both event addresses exist, and only the right one has the news.
+          val sse = request.contains("/event ")
+          val news = request.contains(" $path ")
+          val body = if (request.contains(" /api/info ")) (if (path == "/api/event") "{\"version\":\"2\"}" else "<html>") else if (news) "data: $line\n\n" else ""
+          c.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: ${if (sse) "text/event-stream" else "text/html"}\r\nConnection: close\r\n\r\n" + body).toByteArray())
           c.close()
         }
       }
@@ -471,6 +485,11 @@ class PhoneToolsTest {
     call("tap", """{"text":"Battery"}""")
     assertEquals("also back up", "360,345 x1", screen.log.last())
     assertTrue(call("tap", """{"text":"Bluetooth"}""").contains("scrolling didn't find it"))
+    screen.page = 0
+    screen.lag = 1
+    screen.log.clear()
+    call("tap", """{"text":"Sound"}""")
+    assertEquals("one scroll that shows nothing yet is not the end", "360,245 x1", screen.log.last())
   }
 
   @Test fun aRowIsFoundByItsTitleAndTwinsAreReported() {
@@ -522,5 +541,35 @@ class PhoneToolsTest {
     assertTrue(call("type", """{"text":"x","element":4}""").contains("password"))
     screen.pkg = "com.google.android.permissioncontroller"; call("screen")
     assertTrue(call("tap", """{"text":"Pay now"}""").contains("Only the user may answer"))
+  }
+
+  // --- Talking to it while it works ---
+
+  @Test fun nothingIsTouchedWhileTheUserWrites() {
+    ready()
+    state.pause()
+    val t = thread { call("tap", """{"element":1}""") }
+    Thread.sleep(400)
+    assertEquals("the agent waits", emptyList<String>(), screen.log)
+    state.unpause()
+    t.join(2000)
+    assertEquals(1, screen.log.size)
+  }
+
+  @Test fun aClosedPanelCannotHoldTheAgentForever() {
+    var now = 1_000_000L
+    val s = ControlState(now = { now }).apply { pause() }
+    now += 6_000
+    s.checkStopped()
+    s.pause()
+    s.stop()
+    assertThrows(ControlState.Stopped::class.java) { s.checkStopped() }
+  }
+
+  @Test fun theConversationReadsLikeOne() {
+    val v2 = JSONArray("""[{"type":"assistant","content":[{"type":"text","text":"Done."}]},{"type":"assistant","content":[{"type":"tool"}]},{"type":"assistant","content":[{"type":"text","text":"On it."}]},{"type":"user","text":"Dark mode please"},{"type":"idle"}]""")
+    assertEquals(listOf(AssistantClient.Turn(true, "Dark mode please"), AssistantClient.Turn(false, "On it.\n\nDone.")), AssistantClient.turnsV2(v2))
+    val v1 = JSONArray("""[{"info":{"role":"user"},"parts":[{"type":"text","text":"Hi"}]},{"info":{"role":"assistant"},"parts":[{"type":"text","text":"Hello"}]}]""")
+    assertEquals(listOf(AssistantClient.Turn(true, "Hi"), AssistantClient.Turn(false, "Hello")), AssistantClient.turnsV1(v1))
   }
 }

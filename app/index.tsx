@@ -13,7 +13,7 @@ import { nameOf } from "../src/lib/path-utils"
 import StandaloneRuntime from "../modules/standalone-runtime"
 import { useAssistant } from "../src/stores/assistant"
 import { useAuth } from "../src/stores/auth"
-import { useCatalog } from "../src/stores/catalog"
+import { modelToSend, useCatalog } from "../src/stores/catalog"
 import { BUILT_IN_ID, useConnections } from "../src/stores/connections"
 import { useEvents } from "../src/stores/events"
 import { useSessions } from "../src/stores/sessions"
@@ -102,7 +102,7 @@ export default function HomeScreen() {
           .command(session.id, { command: command.name, arguments: rest.join(" "), agent, model: model ? `${model.providerID}/${model.modelID}` : undefined })
           .catch((err: unknown) => Alert.alert(t("composer.commandFailed"), err instanceof Error ? err.message : String(err)))
       } else {
-        await sendMessage(text, model ?? undefined, agent || undefined, attachments, variant ?? undefined)
+        await sendMessage(text, modelToSend(), agent || undefined, attachments, variant ?? undefined)
       }
       open()
       setInput("")

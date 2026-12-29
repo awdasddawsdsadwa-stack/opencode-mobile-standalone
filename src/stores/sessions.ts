@@ -467,7 +467,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
       // Await submission (POST to /prompt_async resolves fast, well before the
       // streamed response) so a failure here can propagate to the caller — SSE
       // events still update messages/parts/status in real-time on success.
-      await preparePhoneControl(model)
+      await preparePhoneControl({ session: session.id, directory: session.directory, agent: validAgent, model: model && { ...model, ...(variant ? { variant } : {}) } })
       await client.session.prompt(session.id, { parts: promptParts, model, agent: validAgent, variant })
     } catch (err) {
       console.error("[sendMessage] error:", err)

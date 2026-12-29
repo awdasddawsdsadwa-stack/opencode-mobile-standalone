@@ -44,6 +44,11 @@ class ControlBar : Service() {
   @Volatile private var holdUntil = 0L
   @Volatile private var replyUntil = 0L
   @Volatile private var wasActive = false
+  /** The agent is in the middle of something on the screen. */
+  @Volatile var busy = false
+    private set
+  /** Until when the small chat button stays, for carrying on the conversation. */
+  @Volatile private var chatUntil = 0L
   private var latestStart = 0
   private var closed = false
   /** Android is hiding our windows on the current screen. */
@@ -100,6 +105,7 @@ class ControlBar : Service() {
     main.post {
       // Queued before the service closed: drawing now would leave a bar nobody can remove.
       if (closed) return@post
+      if (state != null) busy = active || question != null
       if (state != null) {
         barHidden = state.optBoolean("hidden")
         heardAt = now
@@ -111,12 +117,19 @@ class ControlBar : Service() {
         question != null -> { wasActive = true; showQuestion(question); askInShade(question, state.optBoolean("hidden")) }
         active -> {
           wasActive = true
-          Assistant.panel?.finish()
+          Assistant.adopt(this)
+          // Opened by the user while it works: theirs to close. The agent waits meanwhile.
+          if (Assistant.panel?.pinned != true) Assistant.panel?.finish()
           showStep(state!!.optString("step"), state.optString("dock", "top"))
           stepInShade(state.optString("step"), state.optBoolean("hidden"))
         }
         now < holdUntil && !wasActive -> Unit
-        now < replyUntil -> clearShade()
+        now < replyUntil && !AgentAlerts.onScreen() -> { clearShade(); showReply(Assistant.state.reply) }
+        now < chatUntil && Assistant.state.session != null -> {
+          clearShade()
+          // The app and the panel have the conversation themselves.
+          if (AgentAlerts.onScreen()) hide() else showChat()
+        }
         else -> { hide(); clearShade(); stopSelf(latestStart) }
       }
     }
@@ -125,10 +138,14 @@ class ControlBar : Service() {
   private fun onAssistant(s: Assistant.State) {
     val over = s.phase == Assistant.Phase.DONE || s.phase == Assistant.Phase.FAILED
     if (over && showsReplies && !Assistant.panelOpen) {
-      replyUntil = System.currentTimeMillis() + 12_000 + s.reply.length * 60L
-      showReply(s.reply)
+      val now = System.currentTimeMillis()
+      replyUntil = now + 12_000 + s.reply.length * 60L
+      chatUntil = now + CHAT_MS
+      busy = false
+      if (!AgentAlerts.onScreen()) showReply(s.reply)
     } else if (s.phase == Assistant.Phase.WORKING) {
       replyUntil = 0
+      chatUntil = System.currentTimeMillis() + CHAT_MS
     }
   }
 
@@ -191,9 +208,10 @@ class ControlBar : Service() {
     setPadding(ui.dp(16), ui.dp(5), ui.dp(5), ui.dp(5))
     addView(View(context).apply { background = ui.shape(ui.accent, 5) }, LinearLayout.LayoutParams(ui.dp(9), ui.dp(9)))
     addView(
-      ui.text(14f).apply { text = step; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = ui.dp(200) },
-      LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = ui.dp(10); marginEnd = ui.dp(12) },
+      ui.text(14f).apply { text = step; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = ui.dp(170); setOnClickListener { chat() } },
+      LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = ui.dp(10); marginEnd = ui.dp(2) },
     )
+    addView(ui.icon(R.drawable.oc_chat, "Message the assistant") { chat() }, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
     addView(ui.button("Stop", true) { stop() })
   }
 
@@ -214,20 +232,34 @@ class ControlBar : Service() {
   private fun showReply(reply: String) = draw("reply:$reply", dock) {
     orientation = LinearLayout.VERTICAL
     setPadding(ui.dp(18), ui.dp(14), ui.dp(14), ui.dp(12))
-    val body = ScrollView(context).apply { addView(ui.text(15f).apply { text = AssistantClient.speakable(reply) }) }
+    val body = object : ScrollView(context) {
+      override fun onMeasure(w: Int, h: Int) =
+        super.onMeasure(w, MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels / 3, MeasureSpec.AT_MOST))
+    }.apply { addView(ui.text(15f).apply { text = AssistantMarkdown.render(reply) }) }
     addView(body, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     addView(
       LinearLayout(context).apply {
         gravity = Gravity.END
-        addView(ui.button("Close", false) { Assistant.hush(); replyUntil = 0; hide() })
+        addView(ui.button("Close", false) { Assistant.hush(); replyUntil = 0; showChat() })
         addView(
-          ui.button("Reply", true) { replyUntil = 0; hide(); AssistantActivity.open(context) },
+          ui.button("Reply", true) { replyUntil = 0; hide(); AssistantActivity.open(context, listen = false, pinned = true) },
           LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = ui.dp(8) },
         )
       },
       LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ui.dp(12) },
     )
   }
+
+  /** What is left when it is done: one tap to go on talking. */
+  private fun showChat() = draw(CHAT, "bottom") {
+    orientation = LinearLayout.HORIZONTAL
+    gravity = Gravity.CENTER_VERTICAL
+    setPadding(ui.dp(4), ui.dp(2), ui.dp(2), ui.dp(2))
+    addView(ui.icon(R.drawable.oc_chat, "Message the assistant", ui.accent) { chat() }, LinearLayout.LayoutParams(ui.dp(46), ui.dp(46)))
+    addView(ui.icon(R.drawable.oc_close, "Close the chat") { chatUntil = 0; Assistant.leave(); hide() }, LinearLayout.LayoutParams(ui.dp(36), ui.dp(46)))
+  }
+
+  private fun chat() = AssistantActivity.open(this, listen = false, pinned = true)
 
   private fun stop() {
     showStep("Stopping", dock)
@@ -241,20 +273,22 @@ class ControlBar : Service() {
   }
 
   private fun draw(what: String, side: String, fill: LinearLayout.() -> Unit) {
-    if (closed || what == shown && side == dock) return
+    if (closed || what == shown && (side == dock || what == CHAT)) return
     if (!Settings.canDrawOverlays(this)) { area = null; return }
-    val wide = !what.startsWith("step:")
+    val wide = !what.startsWith("step:") && what != CHAT
     val params = WindowManager.LayoutParams(
       if (wide) resources.displayMetrics.widthPixels - ui.dp(24) else WRAP_CONTENT, WRAP_CONTENT,
       if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
       PixelFormat.TRANSLUCENT,
     ).apply {
-      gravity = (if (side == "top") Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
-      y = ui.dp(6)
+      gravity = (if (side == "top") Gravity.TOP else Gravity.BOTTOM) or if (what == CHAT) Gravity.END else Gravity.CENTER_HORIZONTAL
+      // The chat button sits above where apps put their own buttons.
+      y = ui.dp(if (what == CHAT) 150 else 6)
+      x = ui.dp(if (what == CHAT) 6 else 0)
       title = "Assistant"
     }
-    dock = side
+    if (what != CHAT) dock = side
     shown = what
     val current = view
     if (current == null) {
@@ -291,6 +325,8 @@ class ControlBar : Service() {
   companion object {
     @Volatile var live: ControlBar? = null
       private set
+    private const val CHAT = "chat"
+    private const val CHAT_MS = 10 * 60_000L
     private const val SILENCE_MS = 10_000L
     private const val CHANNEL = "phone_control"
     private const val QUIET = "phone_control_quiet"

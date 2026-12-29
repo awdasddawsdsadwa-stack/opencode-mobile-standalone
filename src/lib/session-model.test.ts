@@ -26,3 +26,14 @@ test("new messages never change the model the user picked", () => {
   assert.equal(deps, "}, [currentSession?.id, hasMessages]")
   assert.match(effect.slice(0, 600), /picked\[/)
 })
+
+test("sending never bypasses the picked model while the list is loading", () => {
+  for (const file of ["../../app/index.tsx", "../../app/session/[id].tsx"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8")
+    assert.match(source, /sendMessage\(text, modelToSend\(\),/, file)
+  }
+})
+
+test("a tap picks a model even while the search keyboard is open", () => {
+  assert.match(readFileSync(new URL("../components/chat/ModelPicker.tsx", import.meta.url), "utf8"), /keyboardShouldPersistTaps="handled"/)
+})

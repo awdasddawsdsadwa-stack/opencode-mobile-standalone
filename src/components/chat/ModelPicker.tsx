@@ -1,7 +1,7 @@
 import type { Theme } from "../../lib/theme"
 import { useTheme } from "../../stores/theme"
 import { useState, useCallback, useMemo, useRef } from "react"
-import { View, Text, TouchableOpacity, StyleSheet } from "react-native"
+import { Keyboard, View, Text, TouchableOpacity, StyleSheet } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import BottomSheet, { BottomSheetBackdrop, BottomSheetSectionList, BottomSheetTextInput } from "@gorhom/bottom-sheet"
 import { useTranslation } from "react-i18next"
@@ -77,6 +77,7 @@ export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) 
     (providerID: string, modelID: string) => {
       onSelect(providerID, modelID)
       setSearch("")
+      Keyboard.dismiss()
       sheetRef.current?.close()
     },
     [onSelect, sheetRef],
@@ -142,6 +143,8 @@ export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) 
         }}
         contentContainerStyle={s.content}
         stickySectionHeadersEnabled
+        // Else the first tap after a search only closes the keyboard, and nothing is picked.
+        keyboardShouldPersistTaps="handled"
       />
     </BottomSheet>
   )

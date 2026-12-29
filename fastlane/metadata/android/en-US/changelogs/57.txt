@@ -1,0 +1,12 @@
+v0.5.0
+
+Phone control
+- Ask any chat to use your phone. It asks for permission, then taps, types, scrolls, pinches and opens apps.
+- Carry on the same chat from a bar over any app, by typing or voice. The agent waits while you write.
+- A Stop button stays with you while it works.
+- Use it as the phone's assistant: hold Home, or add a quick settings button.
+
+Fixes
+- The model you pick now stays picked.
+- Stop no longer disappears when you come back to a working chat.
+- The keyboard no longer cov

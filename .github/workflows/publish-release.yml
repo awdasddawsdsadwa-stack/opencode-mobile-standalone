@@ -1,0 +1,37 @@
+name: Publish release
+
+# Pushing a tag such as v0.5.0 publishes a GitHub release. The APK is one that
+# was already built, tested and signed: it is put on a temporary branch named
+# release-files/<tag>, in parts because GitHub refuses files over 100 MB. That
+# way the signing key never has to be in the repository. The branch is removed
+# afterwards.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: release-files/${{ github.ref_name }}
+
+      - name: Put the APK back together and check it
+        run: |
+          set -euo pipefail
+          cat apk.part-* > "$(cat name.txt)"
+          sha256sum -c apk.sha256
+          rm apk.part-*
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$(cat name.txt)" apk.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag --title "$(cat title.txt)" --notes-file notes.md
+          git push origin --delete "release-files/$TAG"

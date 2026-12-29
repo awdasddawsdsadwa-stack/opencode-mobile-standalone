@@ -18,7 +18,21 @@ import java.util.concurrent.Executors
 object Assistant {
   enum class Phase { IDLE, WORKING, DONE, FAILED }
 
-  class State(val phase: Phase = Phase.IDLE, val request: String = "", val reply: String = "", val session: String? = null)
+  /**
+   * [turns] is the conversation so far, without the [reply] being written. A
+   * chat from the app that started using the phone is [chat]; without one this
+   * is the assistant's own conversation.
+   */
+  class State(
+    val phase: Phase = Phase.IDLE,
+    val turns: List<AssistantClient.Turn> = emptyList(),
+    val reply: String = "",
+    val session: String? = null,
+    val chat: Chat? = null,
+  )
+
+  /** A chat in the app: which one, and how it talks. */
+  class Chat(val session: String, val directory: String, val agent: String, val model: JSONObject?)
 
   @Volatile var state = State()
     private set
@@ -34,6 +48,8 @@ object Assistant {
   private val calls = Executors.newCachedThreadPool()
   private val listeners = LinkedHashSet<(State) -> Unit>()
   @Volatile private var client: AssistantClient? = null
+  /** The chat that last sent something, which is the one that may start using the phone. */
+  @Volatile private var candidate: Chat? = null
   @Volatile private var run = 0
   private var lastUsedAt = 0L
   private var voice: TextToSpeech? = null
@@ -53,50 +69,92 @@ object Assistant {
     if (state.phase != Phase.WORKING && System.currentTimeMillis() - lastUsedAt > FOLLOW_UP_MS) set(State())
   }
 
+  /** The user closed the chat pill: next time is a new conversation. */
+  fun leave() {
+    hush()
+    if (state.phase != Phase.WORKING) set(State())
+  }
+
+  fun expect(chat: Chat) {
+    candidate = chat
+  }
+
+  /**
+   * The phone is in use. If that is a chat from the app, carry it on here, so
+   * the user can follow it and talk to it from wherever they are.
+   */
+  fun adopt(context: Context) {
+    val chat = candidate ?: return
+    candidate = null
+    if (state.phase == Phase.WORKING) return
+    val app = context.applicationContext
+    val mine = ++run
+    set(State(Phase.WORKING, emptyList(), "", chat.session, chat))
+    worker.execute {
+      follow(app, mine, false) { c ->
+        // What is being written now shows as the reply, not as part of the past.
+        val said = c.transcript(chat.session)
+        set(State(Phase.WORKING, if (said.lastOrNull()?.mine == false) said.dropLast(1) else said, "", chat.session, chat))
+        chat.session
+      }
+    }
+  }
+
   fun send(context: Context, text: String, aloud: Boolean) {
     val app = context.applicationContext
     val mine = ++run
-    val session = state.session
+    val before = state
     hush()
-    set(State(Phase.WORKING, text, "", session))
+    val said = before.turns + listOfNotNull(before.reply.takeIf { it.isNotBlank() && before.phase != Phase.FAILED }?.let { AssistantClient.Turn(false, it) })
+    set(State(Phase.WORKING, said + AssistantClient.Turn(true, text), "", before.session, before.chat))
     worker.execute {
-      try {
-        val reply = exchange(app, text, session, mine) ?: return@execute
-        set(State(Phase.DONE, text, reply, state.session))
-        deliver(app, reply)
-        if (aloud && AssistantConfig.read(app).optBoolean("speak", true)) say(app, AssistantClient.speakable(reply))
-      } catch (t: Throwable) {
-        if (mine == run) {
-          val problem = t.message ?: "Something went wrong."
-          set(State(Phase.FAILED, text, problem, state.session))
-          deliver(app, problem)
-        }
-      } finally {
-        lastUsedAt = System.currentTimeMillis()
-        if (mine == run) {
-          control(app, JSONObject().put("do", "finish"))
-          OpenCodeServerService.setAgentBusy(app, false)
-        }
+      follow(app, mine, aloud) { c ->
+        val config = AssistantConfig.read(app)
+        val model = before.chat?.model ?: config.optJSONObject("model")
+        control(app, JSONObject().put("do", "resume").put("set", JSONObject().put("model", AssistantConfig.modelKey(JSONObject().put("model", model ?: JSONObject.NULL)))))
+        val session = before.session ?: c.create(model)
+        set(State(Phase.WORKING, state.turns, "", session, before.chat))
+        c.send(session, text, model, before.chat?.agent ?: AssistantClient.AGENT)
+        session
+      }
+    }
+  }
+
+  /** Get something going with [start], then keep [state] up to date until it is done. */
+  private fun follow(app: Context, mine: Int, aloud: Boolean, start: (AssistantClient) -> String) {
+    try {
+      val reply = exchange(app, mine, start) ?: return
+      set(State(Phase.DONE, state.turns, reply, state.session, state.chat))
+      deliver(app, reply)
+      if (aloud && AssistantConfig.read(app).optBoolean("speak", true)) say(app, AssistantClient.speakable(reply))
+    } catch (t: Throwable) {
+      if (mine == run) {
+        val problem = t.message ?: "Something went wrong."
+        set(State(Phase.FAILED, state.turns, problem, state.session, state.chat))
+        deliver(app, problem)
+      }
+    } finally {
+      lastUsedAt = System.currentTimeMillis()
+      if (mine == run) {
+        control(app, JSONObject().put("do", "finish"))
+        OpenCodeServerService.setAgentBusy(app, false)
       }
     }
   }
 
   /** Whoever asked may be anywhere by now: the panel or the bar shows the reply, else it is a notification. */
   private fun deliver(app: Context, reply: String) {
-    main.post { if (!panelOpen && ControlBar.live?.showsReplies != true) AgentAlerts.reply(app, AssistantClient.speakable(reply)) }
+    // Looking at the chat itself, they see the reply already.
+    main.post { if (!panelOpen && !AgentAlerts.onScreen() && ControlBar.live?.showsReplies != true) AgentAlerts.reply(app, AssistantClient.speakable(reply)) }
   }
 
-  private fun exchange(app: Context, text: String, previous: String?, mine: Int): String? {
+  private fun exchange(app: Context, mine: Int, start: (AssistantClient) -> String): String? {
     val config = AssistantConfig.read(app)
     if (AssistantConfig.phoneMode(config) == ControlState.OFF) throw AssistantClient.Failed("Phone control is off. Turn it on in Settings > Phone control.")
-    val model = config.optJSONObject("model")
     OpenCodeServerService.setAgentBusy(app, true)
-    val c = connect(app, config, mine) ?: return null
+    val c = connect(app, config, state.chat?.directory, mine) ?: return null
     client = c
-    control(app, JSONObject().put("do", "resume").put("set", JSONObject().put("model", AssistantConfig.modelKey(config))))
-    val session = previous ?: c.create(model)
-    set(State(Phase.WORKING, text, "", session))
-    c.send(session, text, model)
+    val session = start(c)
 
     var quietSince = System.currentTimeMillis()
     var failures = 0
@@ -113,7 +171,7 @@ object Assistant {
       if (p.done) return p.reply.ifEmpty { "Done." }
       if (p.reply != state.reply) {
         quietSince = System.currentTimeMillis()
-        set(State(Phase.WORKING, text, p.reply, session))
+        set(State(Phase.WORKING, state.turns, p.reply, session, state.chat))
       }
       if (System.currentTimeMillis() - quietSince > GIVE_UP_MS) throw AssistantClient.Failed("No answer after 10 minutes, so I stopped waiting.")
     }
@@ -121,9 +179,9 @@ object Assistant {
   }
 
   /** Reach the engine, starting it when the app isn't running. */
-  private fun connect(app: Context, config: JSONObject, mine: Int): AssistantClient? {
+  private fun connect(app: Context, config: JSONObject, directory: String?, mine: Int): AssistantClient? {
     val port = config.optInt("port", 4096)
-    val c = AssistantClient("http://127.0.0.1:$port", config.optString("password"), config.optString("directory").ifEmpty { config.optString("workDir") })
+    val c = AssistantClient("http://127.0.0.1:$port", config.optString("password"), directory ?: config.optString("directory").ifEmpty { config.optString("workDir") })
     if (c.ready()) return c
     if (config.optString("password").isEmpty()) throw AssistantClient.Failed("Open the app once first, so it can set up the engine.")
     val intent = Intent(app, OpenCodeServerService::class.java).setAction(OpenCodeServerService.ACTION_START)
@@ -156,7 +214,7 @@ object Assistant {
       OpenCodeServerService.setAgentBusy(app, false)
     }
     lastUsedAt = System.currentTimeMillis()
-    if (was.phase == Phase.WORKING) set(State(Phase.DONE, was.request, "Stopped.", session))
+    if (was.phase == Phase.WORKING) set(State(Phase.DONE, was.turns, "Stopped.", session, was.chat))
   }
 
   fun control(context: Context, request: JSONObject): JSONObject? = ShellHelper.control(OpenCodeServerService.bridgeToken(context), request)

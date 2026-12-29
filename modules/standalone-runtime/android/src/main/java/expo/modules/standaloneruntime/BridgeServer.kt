@@ -101,6 +101,8 @@ class BridgeServer(
       "stop" -> control.stop()
       "resume" -> control.resume()
       "finish" -> control.finish()
+      "pause" -> control.pause()
+      "unpause" -> control.unpause()
     }
     c.optJSONObject("answer")?.let { control.answer(it.getInt("id"), it.getString("value")) }
     if (!c.has("bar")) return control.describe()

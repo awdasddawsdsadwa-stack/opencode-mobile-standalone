@@ -45,6 +45,9 @@ class StandaloneRuntimeModule : Module() {
 
     Events("onTerminalOutput", "onTerminalExit")
 
+    OnActivityEntersForeground { AgentAlerts.appOpen = true }
+    OnActivityEntersBackground { AgentAlerts.appOpen = false }
+
     AsyncFunction("getRuntimeInfo") {
       val context = ctx()
       val binary = OpenCodeServerService.findBinary(context)
@@ -159,9 +162,17 @@ class StandaloneRuntimeModule : Module() {
       }
     }
 
-    /** A chat in the app is about to use the phone: an earlier Stop is over, and this is the model to test. */
-    AsyncFunction("preparePhoneControl") Coroutine { model: String ->
-      withContext(Dispatchers.IO) { Assistant.control(ctx(), JSONObject().put("do", "resume").put("set", JSONObject().put("model", model))) != null }
+    /**
+     * A chat in the app is sending something, and may use the phone for it. An
+     * earlier Stop is over, and this is the model to test. JSON with session,
+     * directory, agent and model: enough to carry the chat on over other apps.
+     */
+    AsyncFunction("preparePhoneControl") Coroutine { json: String ->
+      withContext(Dispatchers.IO) {
+        val chat = JSONObject(json)
+        Assistant.expect(Assistant.Chat(chat.getString("session"), chat.optString("directory"), chat.optString("agent").ifEmpty { "build" }, chat.optJSONObject("model")))
+        Assistant.control(ctx(), JSONObject().put("do", "resume").put("set", JSONObject().put("model", AssistantConfig.modelKey(chat)))) != null
+      }
     }
 
     AsyncFunction("forgetPhoneVision") Coroutine { ->

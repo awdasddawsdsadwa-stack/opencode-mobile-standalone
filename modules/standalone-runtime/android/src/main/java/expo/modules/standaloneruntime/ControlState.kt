@@ -30,6 +30,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   private var lastUsedAt = 0L
   private var stoppedAt = 0L
   private var barSeenAt = 0L
+  private var pausedAt = 0L
   private var bar: Box? = null
   private var dock = "top"
   private var hidden = false
@@ -123,8 +124,22 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
     lastUsedAt = now()
   }
 
+  /** Also waits while the user has the chat open over the screen: nothing may tap around under them. */
   fun checkStopped() = synchronized(lock) {
-    if (stoppedAt != 0L && now() - stoppedAt < STOP_HOLDS_MS) throw Stopped()
+    while (true) {
+      if (stoppedAt != 0L && now() - stoppedAt < STOP_HOLDS_MS) throw Stopped()
+      if (pausedAt == 0L || now() - pausedAt > PAUSE_MS) break
+      lastUsedAt = now()
+      lock.wait(200)
+    }
+  }
+
+  /** The chat keeps repeating this while it is open, so one that went away can't hold the agent up. */
+  fun pause() = synchronized(lock) { pausedAt = now() }
+
+  fun unpause() = synchronized(lock) {
+    pausedAt = 0
+    lock.notifyAll()
   }
 
   private fun active() = lastUsedAt != 0L && (question != null || now() - lastUsedAt < IDLE_MS)
@@ -165,7 +180,8 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
 
   /** Move the bar to the other end of the screen when it covers what is about to be tapped. */
   fun clearWay(x: Int, y: Int, timeoutMs: Long = 2_500): Boolean = synchronized(lock) {
-    if (bar?.contains(x, y) != true) return true
+    // Where Android hides the bar, it can't be in the way.
+    if (hidden || bar?.contains(x, y) != true) return true
     dock = if (dock == "top") "bottom" else "top"
     val deadline = System.currentTimeMillis() + timeoutMs
     while (bar?.contains(x, y) == true) {
@@ -230,6 +246,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
     private const val STOP_HOLDS_MS = 5 * 60_000L
     /** Models can think for a while between steps. */
     private const val IDLE_MS = 120_000L
+    private const val PAUSE_MS = 5_000L
     private const val BAR_GONE_MS = 4_000L
     private const val BAR_CHECK_MS = 5_000L
     private const val ASK_MS = 120_000L

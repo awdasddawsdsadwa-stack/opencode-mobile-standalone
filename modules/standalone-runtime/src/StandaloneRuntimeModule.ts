@@ -165,8 +165,8 @@ interface StandaloneRuntimeNative {
   setPhoneUnattended(on: boolean): Promise<PhoneControlStatus>
   /** JSON of AssistantOptions. */
   setAssistantOptions(json: string): Promise<void>
-  /** Call before a chat that may use the phone: ends an earlier Stop, and says which model to test. */
-  preparePhoneControl(model: string): Promise<boolean>
+  /** Call before a chat sends something, since it may use the phone. JSON of session, directory, agent and model. */
+  preparePhoneControl(json: string): Promise<boolean>
   forgetPhoneVision(): Promise<PhoneControlStatus>
   openAssistant(listen: boolean): Promise<void>
   /** False when Android's settings page was opened for the user to choose. */

@@ -36,6 +36,7 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
   /** When the screen last said it changed, and when we last did something to it. */
   @Volatile private var changedAt = 0L
   private var actedAt = 0L
+  private var reaction = 130L
   /** The app that should make way for another one. */
   private var leaving: String? = null
   private val idle = Executors.newSingleThreadScheduledExecutor { Thread(it, "screen-idle").apply { isDaemon = true } }
@@ -230,8 +231,10 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
     // First let the action take effect: right after a tap the old screen is still quiet.
     if (actedAt != 0L) {
       val from = leaving
-      val until = actedAt + if (from != null) SWITCH_MS else REACT_MS
+      val until = actedAt + if (from != null) SWITCH_MS else (reaction * 3).coerceIn(REACT_MIN_MS, REACT_MAX_MS)
       while (SystemClock.uptimeMillis() < until && (changedAt < actedAt || from != null && front() == from)) SystemClock.sleep(25)
+      // Learn how quick this phone is, so a tap that changes nothing isn't waited on for long.
+      if (changedAt >= actedAt) reaction = (reaction * 3 + (changedAt - actedAt)) / 4
       actedAt = 0
       leaving = null
     }
@@ -291,6 +294,21 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
   override fun click(node: UiNode): Boolean {
     acted()
     return handle(node)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+  }
+
+  override fun scroll(node: UiNode, forward: Boolean): Boolean {
+    val n = handle(node) ?: return false
+    // Up and down where the list says so: "forward" can also mean the next tab of a pager.
+    val vertical = if (forward) AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN else AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+    val either = if (forward) AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
+    val offered = n.actionList
+    val action = when {
+      vertical in offered -> vertical
+      either in offered && !offered.any { it == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT || it == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT } -> either
+      else -> return false
+    }
+    acted()
+    return n.performAction(action.id)
   }
 
   override fun setText(node: UiNode, text: String): Boolean {
@@ -381,7 +399,8 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
   private companion object {
     const val IDLE_MS = 90_000L
     /** How long something may take to react before it counts as having done nothing. */
-    const val REACT_MS = 800L
+    const val REACT_MIN_MS = 250L
+    const val REACT_MAX_MS = 1_000L
     const val SWITCH_MS = 1_500L
     const val MAX_NODES = 1_500
     const val MAX_DEPTH = 50

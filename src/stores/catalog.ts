@@ -52,6 +52,16 @@ interface CatalogState {
   cycleAgent: (direction?: 1 | -1) => void
 }
 
+/**
+ * The model to send with. Right after the app opens the list of models is still
+ * loading, and sending without one would quietly use the engine's default
+ * instead of the model the user picked last.
+ */
+export function modelToSend(): ModelSelection | undefined {
+  const { model, loaded } = useCatalog.getState()
+  return model ?? (loaded ? undefined : (useSettings.getState().lastModel ?? undefined))
+}
+
 export const useCatalog = create<CatalogState>((set, get) => ({
   agents: [],
   picked: {},
