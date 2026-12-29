@@ -37,6 +37,8 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
   // Voice services still to try, and whether the last one just failed.
   const attempts = useRef<VoiceAttempt[]>([])
   const failed = useRef(false)
+  /** The user is done, so a service that fails now is not a reason to start another one. */
+  const stopped = useRef(false)
 
   const listen = () => {
     const attempt = attempts.current.shift()
@@ -65,7 +67,7 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
 
   useSpeechRecognitionEvent("end", () => {
     if (!mine.current) return
-    if (failed.current) return listen()
+    if (failed.current && !stopped.current) return listen()
     mine.current = false
     setListening(false)
     // Deliver final transcript
@@ -112,11 +114,13 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
     // The service can take seconds to report that it started. Show the tap right away.
     setListening(true)
     mine.current = true
+    stopped.current = false
     attempts.current = voiceAttempts(Platform.OS === "android" ? ExpoSpeechRecognitionModule.getSpeechRecognitionServices() : [])
     listen()
   }, [onResult])
 
   const stop = useCallback(() => {
+    stopped.current = true
     ExpoSpeechRecognitionModule.stop()
   }, [])
 

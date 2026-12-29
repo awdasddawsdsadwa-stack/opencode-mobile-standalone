@@ -1,0 +1,6 @@
+v0.5.3
+
+- More ways to route the engine's traffic, under On-device engine > Advanced options. Off by default
+- Proxies are checked before they are used
+- Finishing dictation no longer starts another voice service
+- Phone control waits properly for apps that start slowly

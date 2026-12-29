@@ -144,12 +144,3 @@ export async function fetchProxyCandidates(
   shuffleInPlace(publicList)
   return [...custom, ...publicList]
 }
-
-export async function probeFastestProxy(
-  candidates: string[],
-  excludeProxy?: string | null,
-  maxToProbe = 12,
-): Promise<string | null> {
-  const list = candidates.filter((p) => p !== excludeProxy).slice(0, maxToProbe)
-  return list[0] ?? null
-}

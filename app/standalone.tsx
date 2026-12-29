@@ -35,6 +35,12 @@ export default function EngineScreen() {
   const lastProxyEvent = useStandalone((s) => s.infiniteLastEvent)
   const { refreshStatus, updatePrefs, startServer, stopServer, rotateProxyAndRestart, restartWarpApp, resetWarpRegistration } = useStandalone.getState()
 
+  const confirmWarpReset = () =>
+    Alert.alert("Erase the WARP app's data?", "This deletes everything in Cloudflare's 1.1.1.1 app: its settings, sign-in and any WARP+ licence. You set it up again afterwards.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Erase", style: "destructive", onPress: () => void resetWarpRegistration() },
+    ])
+
   const [advanced, setAdvanced] = useState(false)
   const [portText, setPortText] = useState(String(port))
   const [listText, setListText] = useState(proxyList)
@@ -156,14 +162,22 @@ export default function EngineScreen() {
                 <View style={styles.grow}>
                   <Button title="Save" onPress={() => void updatePrefs({ infiniteWarpProxyUrl: warpText.trim(), infiniteProxyListUrl: listText.trim(), infiniteCustomProxies: customText })} />
                 </View>
+              </View>
+              <View style={styles.inline}>
                 <View style={styles.grow}>
                   <Button title="Restart WARP" disabled={working} onPress={() => void restartWarpApp()} />
                 </View>
                 <View style={styles.grow}>
-                  <Button title="Reset WARP" disabled={working} onPress={() => void resetWarpRegistration()} />
+                  <Button title="Reset WARP" disabled={working} onPress={confirmWarpReset} />
                 </View>
+              </View>
+              <View style={styles.inline}>
+                {proxy ? (
+                  <View style={styles.grow}>
+                    <Button title="Go direct" disabled={working} onPress={() => void startServer(null)} />
+                  </View>
+                ) : null}
                 <View style={styles.grow}>
-                  {proxy ? <Button title="Go direct" disabled={working} onPress={() => void startServer(null)} /> : null}
                   <Button title={working ? "Testing..." : "Switch now"} disabled={working} onPress={() => void rotateProxyAndRestart()} />
                 </View>
               </View>

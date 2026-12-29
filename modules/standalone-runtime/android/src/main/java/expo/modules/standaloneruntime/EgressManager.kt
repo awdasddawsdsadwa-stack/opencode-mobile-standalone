@@ -67,29 +67,17 @@ object EgressManager {
     }
 
     val beforeIp = oldIp ?: ProxyProbe.getDirectExitIp(3000)
-    val cmd = """
-      if cmd connectivity airplane-mode enable 2>/dev/null; then
-        sleep 3
-        cmd connectivity airplane-mode disable 2>/dev/null
-      else
-        settings put global airplane_mode_on 1
-        am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true >/dev/null 2>&1
-        sleep 3
-        settings put global airplane_mode_on 0
-        am broadcast -a android.intent.action.AIRPLANE_MODE --ez state false >/dev/null 2>&1
-      fi
-    """.trimIndent()
-
-    val res = runCatching { AdbShellManager.exec(cmd, 30) }.getOrNull()
-    if (res == null) {
-      return mapOf(
-        "ok" to false,
-        "error" to "Failed to run airplane-mode command over Device Shell.",
-        "oldIp" to beforeIp,
-        "newIp" to null,
-        "changed" to false,
-      )
-    }
+    val failed = { why: String -> mapOf("ok" to false, "error" to why, "oldIp" to beforeIp, "newIp" to null, "changed" to false) }
+    // Older versions have no command for it, and the shell may not send the broadcast that would do it instead.
+    val supported = runCatching { AdbShellManager.exec("cmd connectivity help 2>&1 | grep -q airplane-mode", 10).exitCode == 0 }.getOrDefault(false)
+    if (!supported) return failed("This Android version doesn't let apps switch airplane mode.")
+    // Airplane mode also cuts Wi-Fi, and with it possibly the connection this command came over. So what switches
+    // it off again is started first, in a session of its own. Otherwise the phone could stay offline.
+    val off = "sleep 4; cmd connectivity airplane-mode disable; sleep 3; cmd connectivity airplane-mode disable"
+    val res = runCatching { AdbShellManager.exec("setsid sh -c '$off' </dev/null >/dev/null 2>&1 & sleep 1; cmd connectivity airplane-mode enable", 15) }
+    // A lost connection is expected here. A refusal is not.
+    if (res.getOrNull()?.let { it.exitCode != 0 } == true) return failed("Android refused to switch airplane mode.")
+    Thread.sleep(4_000)
 
     // Wait for cellular network to come back and fetch the new exit IP.
     var newIp: String? = null

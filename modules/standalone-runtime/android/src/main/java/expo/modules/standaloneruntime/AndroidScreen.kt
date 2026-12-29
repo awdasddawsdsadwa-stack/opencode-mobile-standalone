@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
  */
 class AndroidScreen(private val shell: DeviceShell, private val ownPackage: String) : PhoneScreen, Probe {
   private var ui: UiAutomation? = null
+  private var thread: Looper? = null
   private var usedAt = 0L
 
   /** When the screen last said it changed, and when we last did something to it. */
@@ -64,13 +65,15 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
     if (SystemClock.uptimeMillis() - usedAt < IDLE_MS) return
     ui = null
     runCatching { UiAutomation::class.java.getMethod("disconnect").invoke(current) }
+    thread?.quitSafely()
+    thread = null
   }
 
   @Synchronized
   private fun automation(): UiAutomation {
     usedAt = SystemClock.uptimeMillis()
     ui?.let { return it }
-    val looper = HandlerThread("screen").apply { start() }.looper
+    val looper = HandlerThread("screen").apply { start() }.looper.also { thread = it }
     val connection = Class.forName("android.app.UiAutomationConnection").getDeclaredConstructor().newInstance()
     val type = Class.forName("android.app.IUiAutomationConnection")
     val made = UiAutomation::class.java.getDeclaredConstructor(Looper::class.java, type)

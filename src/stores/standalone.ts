@@ -14,6 +14,8 @@ import StandaloneRuntime, {
 } from "../../modules/standalone-runtime"
 import type { ServerApi } from "../lib/api-detect"
 import { DEFAULT_PROXY_LIST_URL, fetchProxyCandidates } from "../lib/infinite"
+import { probeServer } from "../lib/sdk"
+import { BUILT_IN_ID, useConnections } from "./connections"
 
 const DEAD_PROXY_TTL_MS = 10 * 60 * 1000
 const deadProxies = new Map<string, number>()
@@ -27,9 +29,6 @@ function pruneDeadProxies() {
   }
   if (exhaustedExitIps.size > 50) exhaustedExitIps.clear()
 }
-
-import { probeServer } from "../lib/sdk"
-import { BUILT_IN_ID, useConnections } from "./connections"
 
 const STANDALONE_PREFS_KEY = "opencode_standalone_prefs"
 export const STANDALONE_CONNECTION_URL = "http://127.0.0.1:4096"
@@ -324,10 +323,9 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
     try {
       const res = await StandaloneRuntime.resetWarpRegistration()
       if (res.ok) {
+        // The engine keeps the proxy it was started with, so only a restart really makes it go direct.
+        if (get().infiniteActiveProxy) await get().startServer(null)
         set({
-          infiniteActiveProxy: null,
-          infiniteExitIp: null,
-          infiniteLatencyMs: null,
           infiniteLastEvent: "WARP reset & reopened — approve onboarding/VPN prompt to get a new registration.",
         })
         return true
@@ -350,7 +348,8 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
       if (res.ok) {
         directExitIpCache = res.exitIp ?? directExitIpCache
         set({
-          infiniteExitIp: res.exitIp,
+          // With a proxy in use, that address is not the one the engine is seen with.
+          ...(get().infiniteActiveProxy ? {} : { infiniteExitIp: res.exitIp }),
           infiniteLastEvent: res.exitIp ? `Restarted WARP app · IP ${res.exitIp}` : "Restarted WARP app",
         })
         return true
@@ -404,7 +403,12 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
         }
 
         // 2) Airplane-mode toggle via Device Shell (uid 2000) — fresh native carrier IP on cellular
-        if ((infiniteMode === "airplane" || (infiniteMode === "auto" && egress?.isCellular)) && egress?.deviceShellConnected) {
+        // On Wi-Fi it would only cut the connection and come back with the same address.
+        if (infiniteMode === "airplane" && egress && !egress.isCellular) {
+          set({ infiniteLastEvent: "Switch to mobile data first. On Wi-Fi this can't change your address." })
+          return null
+        }
+        if (infiniteMode !== "warp" && egress?.isCellular && egress.deviceShellConnected) {
           set({ infiniteLastEvent: "Cycling Airplane mode via Device Shell for a fresh carrier IP..." })
           const cycle = await StandaloneRuntime.cycleAirplaneMode(directExitIpCache ?? infiniteExitIp)
           if (cycle.ok && cycle.newIp) {
