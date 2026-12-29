@@ -20,7 +20,14 @@ object AssistantConfig {
     AgentEnvironment.writeAtomic(file(context), read(context).apply(change).toString())
   }
 
-  fun phoneControl(context: Context) = read(context).optBoolean("phoneControl")
+  /** One of ControlState's modes. Older versions had only on and off, and off was the default nobody chose. */
+  fun phoneMode(config: JSONObject): String = config.optString("phoneMode").ifEmpty { if (config.optBoolean("phoneControl")) ControlState.ALWAYS else ControlState.ASK }
+
+  fun phoneControl(context: Context) = phoneMode(read(context)) != ControlState.OFF
+
+  /** What the helper has to know. Its own copy goes missing when the phone's temporary folder is cleared. */
+  fun controlSettings(config: JSONObject): JSONObject =
+    JSONObject().put("mode", phoneMode(config)).put("unattended", config.optBoolean("unattended"))
 
   /** Names a model for the eyesight test, which is remembered per model. */
   fun modelKey(config: JSONObject): String =

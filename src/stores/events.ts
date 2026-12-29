@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { BUILT_IN_ID, useConnections } from "./connections"
 import StandaloneRuntime from "../../modules/standalone-runtime"
 import { useStandalone } from "./standalone"
+import { skipsApprovals } from "./assistant"
 import { classifyInfiniteError } from "../lib/infinite"
 import { useSessions, abortedSessions } from "./sessions"
 import { send, type Payload } from "../lib/notifications"
@@ -131,6 +132,25 @@ function disconnectReasonText(reason: unknown): string {
   return String(reason).replace(/^Error:\s*/, "").slice(0, 200)
 }
 
+/**
+ * With approvals switched off, say yes right away. Native code does the same
+ * while the app is paused, so the request can already be gone. True when there
+ * is nothing left to show the user.
+ */
+async function approve(requests: PendingPermission[]): Promise<boolean> {
+  if (!skipsApprovals()) return false
+  const connections = useConnections.getState()
+  const { sessions, currentSession } = useSessions.getState()
+  await Promise.all(
+    requests.map((request) => {
+      const directory = [currentSession, ...sessions].find((s) => s?.id === request.sessionID)?.directory
+      const client = (directory ? connections.clientForDirectory(directory) : null) ?? connections.client
+      return client?.permission.reply(request.id, "once").catch(() => {})
+    }),
+  )
+  return true
+}
+
 // Re-fetch pending permissions and questions from the server for a session.
 // Called when entering a session to recover from missed SSE events or failed
 // optimistic removals.
@@ -140,6 +160,7 @@ export async function refreshPending(client: Client, sessionID: string) {
     // pending prompts are found regardless of the server's active location.
     const [perms, questions] = await Promise.all([client.permission.list(sessionID), client.question.list(sessionID)])
     const sessionPerms = (perms || []).map(normalizePendingPermission).filter((p): p is PendingPermission => !!p && p.sessionID === sessionID)
+    if (sessionPerms.length > 0 && (await approve(sessionPerms))) sessionPerms.length = 0
     const sessionQuestions = (questions || []).filter((q: Record<string, unknown>) => q.sessionID === sessionID)
     useEvents.setState((state) => ({
       permissions: { ...state.permissions, [sessionID]: mergePendingPermissions([], sessionPerms) },
@@ -173,6 +194,7 @@ async function refreshAllPending() {
         const normalized = normalizePendingPermission(value)
         if (normalized) grouped.set(normalized.sessionID, [...(grouped.get(normalized.sessionID) || []), normalized])
       }
+      if (grouped.size > 0 && (await approve([...grouped.values()].flat()))) return
       useEvents.setState((state) => {
         const permissions = { ...state.permissions }
         for (const [sessionID, items] of grouped) permissions[sessionID] = mergePendingPermissions(permissions[sessionID] || [], items)
@@ -589,6 +611,10 @@ export const useEvents = create<EventsState>((set, get) => ({
             case "permission.v2.asked": {
               const req = normalizePermissionEvent({ type, properties: props })
               if (!req) break
+              if (skipsApprovals()) {
+                void approve([req])
+                break
+              }
               const existing = get().permissions[req.sessionID] || []
               if (existing.some((item) => item.id === req.id)) break
               set((state) => ({

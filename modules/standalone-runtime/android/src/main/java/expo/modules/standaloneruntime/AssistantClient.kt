@@ -59,6 +59,19 @@ class AssistantClient(private val base: String, password: String, private val di
     if (v2 == true) call("POST", "/api/session/$session/interrupt", JSONObject()) else call("POST", scoped("/session/$session/abort"), JSONObject())
   }
 
+  /** Say yes to one tool approval. */
+  fun approve(session: String, request: String) {
+    if (v2 == true) call("POST", "/api/session/$session/permission/$request/reply", JSONObject().put("decision", "once"))
+    else call("POST", scoped("/permission/$request/reply"), JSONObject().put("reply", "once"))
+  }
+
+  /** True when no chat is working. */
+  fun idle(): Boolean {
+    if (v2 == true) return (JSONObject(call("GET", "/api/session/active", null)).optJSONObject("data")?.length() ?: 0) == 0
+    val all = JSONObject(call("GET", scoped("/session/status"), null))
+    return all.keys().asSequence().none { all.optJSONObject(it)?.optString("type") != "idle" }
+  }
+
   class Chat(val title: String, val isSubagent: Boolean)
 
   fun about(session: String): Chat {

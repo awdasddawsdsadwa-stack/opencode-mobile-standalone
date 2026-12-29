@@ -27,9 +27,13 @@ class PhoneToolsTest {
       UiNode("view", "Free delivery today", box = Box(0, 720, 720, 760)),
     )
     override fun blocked() = if (locked) "The phone is locked." else null
-    override fun snapshot() = Snapshot(720, 1612, listOf(ScreenWindow(pkg, UiNode("view", box = Box(0, 0, 720, 1612), children = nodes))), keyboard)
+    /** When set, a swipe up moves to the next page of nodes. */
+    var pages: List<List<UiNode>>? = null
+    var page = 0
+    override fun snapshot() = Snapshot(720, 1612, listOf(ScreenWindow(pkg, UiNode("view", box = Box(0, 0, 720, 1612), children = pages?.let { listOf(UiNode("list", box = Box(0, 100, 720, 1500), scrollable = true, children = it[page])) } ?: nodes))), keyboard)
     override fun picture(scale: Double): Picture { pictures++; return Picture(byteArrayOf(1, 2, 3)) }
     override fun perform(gesture: Gesture) {
+      pages?.let { p -> if (gesture.moveMs > 0) page = (page + if (gesture.paths[0][0].y > gesture.paths[0].last().y) 1 else -1).coerceIn(p.indices) }
       val move = if (gesture.moveMs > 0) "→" + gesture.paths.joinToString("|") { p -> p.last().let { "${it.x},${it.y}" } } else ""
       log.add("${gesture.paths.joinToString("|") { p -> p[0].let { "${it.x},${it.y}" } }}$move x${gesture.times}${if (gesture.holdBeforeMs > 100) " held" else ""}")
     }
@@ -46,9 +50,10 @@ class PhoneToolsTest {
   }
 
   private val screen = FakeScreen()
-  private val state = ControlState().apply { configure(JSONObject().put("enabled", true).put("model", "a/one")) }
+  private val state = ControlState().apply { configure(JSONObject().put("mode", "always").put("model", "a/one")) }
   private var shown = 0
-  private val tools = PhoneTools(screen, state, "me") { shown++; state.barSeen(Box(200, 40, 500, 100)) }
+  private var requests = 0
+  private val tools = PhoneTools(screen, state, "me", { shown++; state.barSeen(Box(200, 40, 500, 100)) }, { requests++ })
 
   private fun raw(name: String, args: String = "{}") = tools.call(name, JSONObject(args))
   private fun text(r: JSONObject) = r.getJSONArray("content").getJSONObject(0).getString("text")
@@ -105,13 +110,13 @@ class PhoneToolsTest {
   @Test fun otherAppsCannotWriteTheSettings() {
     val file = File.createTempFile("control", ".json")
     file.setWritable(true, false)
-    ControlState(file).configure(JSONObject().put("enabled", false))
+    ControlState(file).configure(JSONObject().put("mode", "off"))
     assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(file.toPath())))
   }
 
   @Test fun theResultBelongsToOneModelAndSurvivesARestart() {
     val file = File.createTempFile("control", ".json")
-    ControlState(file).apply { configure(JSONObject().put("enabled", true).put("model", "a/one")); setCanSee(true) }
+    ControlState(file).apply { configure(JSONObject().put("mode", "always").put("model", "a/one")); setCanSee(true) }
     val later = ControlState(file)
     assertEquals(true, later.canSee())
     later.configure(JSONObject().put("model", "b/two"))
@@ -138,7 +143,7 @@ class PhoneToolsTest {
     call("tap", """{"element":"[1]","times":2}""")
     call("tap", """{"element":1,"hold":true}""")
     // Screenshot pixels, which are smaller than phone pixels here.
-    call("tap", """{"x":${(360 * 1200 / 1612.0).toInt()},"y":${(250 * 1200 / 1612.0).toInt()}}""")
+    call("tap", """{"x":${(360 * PhoneTools.PICTURE_SIDE / 1612.0).toInt()},"y":${(250 * PhoneTools.PICTURE_SIDE / 1612.0).toInt()}}""")
     assertEquals(listOf("360,250 x1", "360,250 x2", "360,250 x1 held"), screen.log.take(3))
     val (x, y) = screen.log[3].substringBefore(' ').split(',').map { it.toInt() }
     assertTrue("$x,$y", kotlin.math.abs(x - 360) <= 2 && kotlin.math.abs(y - 250) <= 2)
@@ -211,7 +216,7 @@ class PhoneToolsTest {
 
   @Test fun aGestureCannotPressPayEither() {
     ready()
-    val s = 1200 / 1612.0
+    val s = PhoneTools.PICTURE_SIDE / 1612.0
     val at = "[${(300 * s).toInt()},${(1450 * s).toInt()}]"
     val t = thread { call("gesture", """{"kind":"fingers","fingers":[[[50,300]],[$at]]}""") }
     val q = generateSequence { Thread.sleep(10); state.describe().optJSONObject("question") }.first { true }
@@ -240,7 +245,7 @@ class PhoneToolsTest {
   }
 
   @Test fun nothingHappensWithoutTheBar() {
-    val quiet = ControlState().apply { configure(JSONObject().put("enabled", true)); setCanSee(false); begin("x") }
+    val quiet = ControlState().apply { configure(JSONObject().put("mode", "always")); setCanSee(false); begin("x") }
     var asked = 0
     assertFalse(quiet.waitForBar(50) { asked++ })
     assertEquals(1, asked)
@@ -258,7 +263,7 @@ class PhoneToolsTest {
   @Test fun aQuestionBringsTheBarBack() {
     ready()
     var now = 1_000_000L
-    val s = ControlState(now = { now }).apply { configure(JSONObject().put("enabled", true)); begin("x"); barSeen(Box(0, 0, 9, 9)) }
+    val s = ControlState(now = { now }).apply { configure(JSONObject().put("mode", "always")); begin("x"); barSeen(Box(0, 0, 9, 9)) }
     val back = java.util.concurrent.CountDownLatch(1)
     now += 5_000
     val t = thread { s.ask("Sure?", listOf("Yes")) { back.countDown() } }
@@ -296,9 +301,9 @@ class PhoneToolsTest {
     ready()
     screen.locked = true
     assertTrue(call("screen").contains("locked"))
-    state.configure(JSONObject().put("enabled", false))
+    state.configure(JSONObject().put("mode", "off"))
     assertTrue(call("setup").contains("turn on Settings > Phone control"))
-    assertTrue(text(PhoneTools(null, state, "me") { }.call("setup", JSONObject())).contains("phone access"))
+    assertTrue(text(PhoneTools(null, state, "me", { }).call("setup", JSONObject())).contains("phone access"))
   }
 
   @Test fun theBarMovesOutOfTheWay() {
@@ -373,6 +378,7 @@ class PhoneToolsTest {
     assertEquals("Which colour?", read("""{"payload":{"type":"question.asked","properties":{"id":"q","sessionID":"s","questions":[{"question":"Which colour?"}]}}}""")!!.text)
     assertEquals("Which one?", read("""{"type":"form.created","data":{"form":{"id":"f","sessionID":"s","fields":[{"key":"a","description":"Which one?"}]}}}""")!!.text)
     assertEquals("bash: ls *", read("""{"payload":{"type":"permission.asked","properties":{"sessionID":"s","permission":"bash","patterns":["ls *"]}}}""")!!.text)
+    assertEquals("p1", read("""{"payload":{"type":"permission.asked","properties":{"id":"p1","sessionID":"s","permission":"bash","patterns":[]}}}""")!!.request)
     assertNull(read("""{"type":"session.text.delta","data":{"sessionID":"s","delta":"session.idle"}}"""))
   }
 
@@ -400,5 +406,121 @@ class PhoneToolsTest {
     val text = "it's; echo OUTSIDE \$HOME `id`"
     val out = LocalShell.run("/bin/sh", "am() { for a in \"\$@\"; do printf '<%s>\\n' \"\$a\"; done; }; ${AgentAlerts.command("me", Alert("questions", "s", text, ""))}", File("/tmp"), emptyMap(), 5).stdout
     assertTrue(out, out.lines().contains("<$text>"))
+  }
+
+  // --- Any chat may ask ---
+
+  private fun ask(answer: String?, call: () -> Unit) {
+    val t = thread { call() }
+    val q = generateSequence { Thread.sleep(5); state.describe().optJSONObject("question") }.first { true }
+    assertTrue(q.getBoolean("access"))
+    assertEquals("nothing happens before the answer", emptyList<String>(), screen.log)
+    if (answer == null) state.stop() else state.answer(q.getInt("id"), answer)
+    t.join(3000)
+  }
+
+  @Test fun theFirstUseAsksAndThisTimeEndsWithTheTask() {
+    ready()
+    state.configure(JSONObject().put("mode", "ask"))
+    ask("once") { call("key", """{"name":"home"}""") }
+    assertEquals(listOf("key home"), screen.log)
+    call("key", """{"name":"back"}""")
+    assertEquals("not asked twice in one task", 1, requests)
+    state.finish()
+    screen.log.clear()
+    ask("no") { assertTrue(call("setup").contains("said no")) }
+    assertEquals(2, requests)
+    assertEquals(emptyList<String>(), screen.log)
+  }
+
+  @Test fun alwaysIsRememberedAndOffIsOff() {
+    ready()
+    state.configure(JSONObject().put("mode", "ask"))
+    ask("always") { call("key", """{"name":"home"}""") }
+    state.finish()
+    call("key", """{"name":"back"}""")
+    assertEquals(1, requests)
+    state.configure(JSONObject().put("mode", "off"))
+    assertTrue(call("setup").contains("turn on Settings"))
+    assertEquals(1, requests)
+  }
+
+  @Test fun stopAnswersTheRequestToo() {
+    ready()
+    state.configure(JSONObject().put("mode", "ask"))
+    ask(null) { assertTrue(call("setup").contains("pressed Stop")) }
+  }
+
+  @Test fun oldSettingsKeepTheirMeaning() {
+    fun mode(json: String) = File.createTempFile("control", ".json").let { it.writeText(json); ControlState(it).describe().getString("mode") }
+    assertEquals("always", mode("""{"enabled":true}"""))
+    assertEquals("ask", mode("""{"enabled":false}"""))
+    assertEquals("off", mode("""{"mode":"off"}"""))
+  }
+
+  // --- By name ---
+
+  private fun row(label: String, y: Int) = UiNode("item", label, box = Box(0, y, 720, y + 90), clickable = true)
+
+  @Test fun thingsAreFoundByNameAcrossPages() {
+    ready()
+    screen.pages = listOf(listOf(row("Network", 200), row("Battery", 300)), listOf(row("Sound", 200)), listOf(row("Display", 700), row("Display size", 800)))
+    call("tap", """{"text":"display"}""")
+    assertEquals("exact name beats a longer one", "360,745 x1", screen.log.last())
+    screen.log.clear()
+    call("tap", """{"text":"Battery"}""")
+    assertEquals("also back up", "360,345 x1", screen.log.last())
+    assertTrue(call("tap", """{"text":"Bluetooth"}""").contains("scrolling didn't find it"))
+  }
+
+  @Test fun aRowIsFoundByItsTitleAndTwinsAreReported() {
+    ready()
+    assertFalse(raw("tap", """{"text":"Wireless earbuds"}""").getBoolean("isError"))
+    screen.nodes = listOf(row("Delete later", 200), row("Open", 300), row("Open", 500))
+    call("screen"); screen.log.clear()
+    assertTrue(call("tap", """{"text":"Open"}""").contains("Several things match"))
+    assertEquals(emptyList<String>(), screen.log)
+  }
+
+  @Test fun aWholeJobGoesInOneCall() {
+    ready()
+    screen.pages = listOf(listOf(row("Network", 200)), listOf(row("Display", 700)))
+    val r = raw("steps", """{"steps":[{"tool":"open","app":"Clock"},{"tool":"tap","text":"Display"},{"tool":"key","name":"back"}]}""")
+    assertFalse(text(r), r.getBoolean("isError"))
+    assertEquals(listOf("open com.clock", "key back"), listOf(screen.log.first(), screen.log.last()))
+    val stuck = raw("steps", """{"steps":[{"tool":"tap","text":"Nowhere"},{"tool":"key","name":"home"}]}""")
+    assertTrue(text(stuck).startsWith("Step 1 (tap) failed"))
+    assertEquals("nothing after the wrong guess", "key back", screen.log.last { it.startsWith("key") })
+  }
+
+  @Test fun namedFieldsAndWaiting() {
+    ready()
+    call("type", """{"text":"shoes","into":"Search"}""")
+    assertEquals("text shoes", screen.log.last())
+    val t0 = System.currentTimeMillis()
+    assertTrue(call("wait", """{"text":"Free delivery"}""").startsWith("App:"))
+    assertTrue(System.currentTimeMillis() - t0 < 1_000)
+    assertTrue(call("wait", """{"text":"Nope","seconds":1}""").contains("didn't show up"))
+  }
+
+  @Test fun picturesOnlyWhenTheyHelp() {
+    ready(sees = true)
+    assertEquals("same app, clear text", 0, images(raw("tap", """{"element":1}""")))
+    assertEquals("asked for", 1, images(raw("screen", """{"picture":true}""")))
+    screen.pkg = "com.other"
+    assertEquals("a new app", 1, images(raw("screen")))
+    assertEquals(0, images(raw("screen")))
+    screen.nodes = List(6) { UiNode("item", box = Box(0, 200 + it * 100, 720, 290 + it * 100), clickable = true) }
+    assertEquals("nothing but unnamed icons", 1, images(raw("screen")))
+  }
+
+  @Test fun skippingApprovalsIsExplicitAndKeepsTheHardLimits() {
+    ready()
+    state.configure(JSONObject().put("unattended", true))
+    assertTrue(call("tap", """{"text":"Pay now"}""").startsWith("App:"))
+    assertEquals("360,1450 x1", screen.log.last())
+    assertTrue(call("type", """{"text":"x","element":4}""").contains("password"))
+    screen.pkg = "com.google.android.permissioncontroller"; call("screen")
+    assertTrue(call("tap", """{"text":"Pay now"}""").contains("Only the user may answer"))
   }
 }

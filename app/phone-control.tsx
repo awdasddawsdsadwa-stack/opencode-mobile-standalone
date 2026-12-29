@@ -3,12 +3,19 @@ import { Alert, ScrollView, StyleSheet } from "react-native"
 import { router, useFocusEffect } from "expo-router"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import StandaloneRuntime from "../modules/standalone-runtime"
-import { Button, Notice, Row, Section, StatusDot, ToggleRow } from "../src/components/ui"
+import type { PhoneMode } from "../modules/standalone-runtime/src/StandaloneRuntimeModule"
+import { Button, Notice, Row, Section, StatusDot, ToggleRow, type IconName } from "../src/components/ui"
 import { setup as askForNotifications } from "../src/lib/notifications"
 import { useAssistant } from "../src/stores/assistant"
 import { useCatalog } from "../src/stores/catalog"
 import { useStandalone } from "../src/stores/standalone"
 import { useTheme } from "../src/stores/theme"
+
+const MODES: Array<{ value: PhoneMode; title: string; subtitle: string; icon: IconName }> = [
+  { value: "ask", title: "Ask me", subtitle: "Once for each task", icon: "help-circle-outline" },
+  { value: "always", title: "Always allow", subtitle: "Starts right away", icon: "checkmark-circle-outline" },
+  { value: "off", title: "Off", subtitle: "No chat can use the phone", icon: "close-circle-outline" },
+]
 
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
@@ -31,19 +38,34 @@ export default function PhoneControlScreen() {
     }, []),
   )
 
-  const enabled = status?.enabled ?? false
+  const mode = status?.mode ?? "ask"
+  const enabled = mode !== "off"
 
-  const toggle = async (on: boolean) => {
+  const choose = async (next: PhoneMode) => {
+    if (next === mode && status?.ready) return
     setBusy(true)
     try {
-      if (on) await askForNotifications()
-      await useAssistant.getState().setEnabled(on)
+      if (next !== "off") await askForNotifications()
+      await useAssistant.getState().setMode(next)
     } catch (err) {
-      Alert.alert(on ? "Couldn't turn on phone control" : "Couldn't turn off phone control", reason(err))
+      Alert.alert("Couldn't change phone control", reason(err))
       await useAssistant.getState().refresh().catch(() => {})
     } finally {
       setBusy(false)
     }
+  }
+
+  const setUnattended = (on: boolean) => {
+    const change = (value: boolean) => void useAssistant.getState().setUnattended(value).catch((err) => Alert.alert("Couldn't change that", reason(err)))
+    if (!on) return change(false)
+    Alert.alert(
+      "Pay, delete and install without asking?",
+      "If the AI misreads a screen, or a message or web page tricks it, it could spend your money or delete things before you can press Stop.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Don't ask", style: "destructive", onPress: () => change(true) },
+      ],
+    )
   }
 
   const makeDefault = async () => {
@@ -63,15 +85,21 @@ export default function PhoneControlScreen() {
 
   return (
     <ScrollView style={{ backgroundColor: theme.background }} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
-      <Section footer="The assistant sees your screen and can tap, type, swipe and pinch in other apps. What is on screen is sent to the AI model you chose. While it works, a bar with a Stop button stays on top. A few protected screens hide that bar, so Stop is in your notifications too.">
-        <ToggleRow
-          icon="hand-left-outline"
-          title="Phone control"
-          subtitle={busy ? "Restarting the engine…" : enabled ? "On" : "Off"}
-          value={enabled}
-          onChange={(on) => void toggle(on)}
-          disabled={busy || (!connected && !enabled)}
-        />
+      <Section
+        title="When a chat wants to use your phone"
+        footer="Any chat can do it: just ask, for example “open Settings and turn on dark mode”. The AI sees your screen, which is sent to the model you chose, and can tap, type, swipe and pinch in other apps. A bar with a Stop button stays on top while it works. A few protected screens hide that bar, so Stop is in your notifications too."
+      >
+        {MODES.map(({ value, title, subtitle, icon }) => (
+          <Row
+            key={value}
+            icon={icon}
+            title={title}
+            subtitle={busy && value === mode ? "One moment…" : subtitle}
+            selected={status != null && value === mode}
+            onPress={busy ? undefined : () => void choose(value)}
+            testID={`phone-control-${value}`}
+          />
+        ))}
       </Section>
 
       {!connected ? (
@@ -82,7 +110,7 @@ export default function PhoneControlScreen() {
       ) : enabled && status && !status.ready && !busy ? (
         <>
           <Notice kind="error">{status.helper ? "Android no longer lets this app show the Stop button, so phone control is paused." : "Phone access is still starting."}</Notice>
-          {status.helper ? <Button title="Fix it" onPress={() => void toggle(true)} /> : null}
+          {status.helper ? <Button title="Fix it" onPress={() => void choose("always")} /> : null}
         </>
       ) : null}
 
@@ -114,10 +142,13 @@ export default function PhoneControlScreen() {
             />
           </Section>
 
-          <Section title="What it won't do by itself" footer="These rules are built into the tools, so they hold whatever the AI model decides.">
-            <Row icon="card-outline" title="Pay, delete or install" subtitle="It asks you first, on screen" />
-            <Row icon="lock-closed-outline" title="Fill in passwords" subtitle="You type those yourself" />
-            <Row icon="shield-checkmark-outline" title="Answer permission requests" subtitle="Only you can allow things on your phone" />
+          <Section
+            title="Limits"
+            footer={status?.unattended ? "It pays, deletes and installs without asking you. Passwords and Android's permission requests are still yours alone." : "These are built into the tools, so they hold whatever the AI model decides."}
+          >
+            <ToggleRow icon="card-outline" title="Pay, delete and install without asking" subtitle={status?.unattended ? "On. Only Stop can prevent a mistake" : "Off. It asks you on screen first"} value={status?.unattended ?? false} onChange={setUnattended} />
+            <Row icon="lock-closed-outline" title="Passwords" subtitle="You always type those yourself" />
+            <Row icon="shield-checkmark-outline" title="Android permission requests" subtitle="Only you can answer them" />
           </Section>
         </>
       ) : null}

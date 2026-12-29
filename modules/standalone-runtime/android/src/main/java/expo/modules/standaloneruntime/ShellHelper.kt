@@ -48,6 +48,7 @@ object ShellHelper {
       screen = screen,
       ownPackage = packageName,
       showBar = { shell.exec("am startservice -n ${DeviceTools.quote("$packageName/${ControlBar::class.java.name}")}", 15) },
+      showRequest = { shell.exec("am start -n ${DeviceTools.quote("$packageName/${PhoneRequestActivity::class.java.name}")}", 15) },
       onEngine = watcher::watch,
     )
     if (!takeOver(server, token)) {

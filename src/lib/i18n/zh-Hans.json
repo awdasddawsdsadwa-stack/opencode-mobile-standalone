@@ -31,6 +31,13 @@
       "lockNow": {
         "label": "立即锁定应用",
         "description": "重新打开时需要验证身份"
+      },
+      "skipApprovals": {
+        "label": "跳过批准",
+        "description": "执行命令和修改文件时不再询问",
+        "confirmTitle": "要跳过批准吗？",
+        "confirmMessage": "此手机上的智能体将直接执行命令、修改或删除文件，不再询问你。请仅用于可以承受丢失的工作。",
+        "confirm": "跳过批准"
       }
     },
     "notifications": {

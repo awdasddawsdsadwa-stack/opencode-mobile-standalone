@@ -138,6 +138,7 @@ object AgentEnvironment {
     val home: String,
     val workspace: String,
     val sharedWorkspace: Boolean,
+    val phoneControl: Boolean = true,
   )
 
   /**
@@ -156,6 +157,8 @@ opencode runs natively here, as an unprivileged app. This is not a desktop Linux
 If you have an `execute` tool, the device tools live inside it: `return await tools.$MCP_NAME.device_status({})`. Otherwise call them by name.
 
 The device shell only works after the user pairs Wireless debugging. Call `device_status` once before you rely on it. If it is not connected, tell the user to open Settings > Phone access, and carry on with whatever the sandbox can do.
+
+${if (!p.phoneControl) "Phone control is switched off in Settings, so you can't tap or type in apps." else """To do something in the phone's apps (open, tap, type, change a setting, send a message), use the `phone` tools, starting with `setup`. It asks the user for permission by itself. You can do this in any chat; don't send them to another agent or to Settings."""}
 
 The device shell ${if (p.sharedWorkspace) "can also see this workspace, because it is on shared storage." else "can NOT see `${p.workspace}`: that folder is private to the app. To hand a file over, copy it through `/sdcard/Download`."}
 
@@ -220,7 +223,7 @@ You are the assistant on the user's Android phone. You can use the phone like a 
 Getting things done
 - If a question doesn't need the phone, just answer it.
 - Otherwise call the phone tool `setup` first, once per conversation. It tells you whether you get screenshots.
-- Go straight to the app with `open`. When you know the next few actions, send them together with `steps`. Waiting for you is the slowest part.
+- Waiting for you is the slowest part, so send the whole job in one `steps` call when you can guess the way: open the app, then tap things by their `text`. It scrolls to find them and stops where the guess was wrong.
 - Each action returns the new screen. Check that it did what you expected before going on. If something fails twice, try another way, or say what is in the way.
 - Finish the job, then stop. Don't tidy up, explore, or do extra things.
 

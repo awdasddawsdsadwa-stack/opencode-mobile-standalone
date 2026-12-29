@@ -31,6 +31,13 @@
       "lockNow": {
         "label": "Lock App Now",
         "description": "Require authentication to reopen"
+      },
+      "skipApprovals": {
+        "label": "Skip approvals",
+        "description": "Commands and file changes run without asking",
+        "confirmTitle": "Skip approvals?",
+        "confirmMessage": "The agent on this phone will run commands and change or delete files without asking you first. Only do this for work you can afford to lose.",
+        "confirm": "Skip approvals"
       }
     },
     "notifications": {

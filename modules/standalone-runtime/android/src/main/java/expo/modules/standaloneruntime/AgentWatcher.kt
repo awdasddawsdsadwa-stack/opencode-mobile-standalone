@@ -6,7 +6,7 @@ import java.net.URL
 import java.util.Base64
 
 /** Something the user may want to hear about while they are in another app. */
-data class Alert(val kind: String, val session: String, val text: String, val directory: String)
+data class Alert(val kind: String, val session: String, val text: String, val directory: String, val request: String = "")
 
 /**
  * Follows the engine's event stream. Runs in the helper, which Android doesn't
@@ -91,7 +91,7 @@ class AgentWatcher(private val onAlert: (Alert) -> Unit) {
         "permission.asked" -> {
           val list = p.optJSONArray("patterns") ?: p.optJSONArray("resources")
           val what = p.optString("permission").ifEmpty { p.optString("action") }
-          alert("permissions", listOf(what, (0 until (list?.length() ?: 0)).joinToString(", ") { list!!.optString(it) }).filter { it.isNotEmpty() }.joinToString(": "))
+          alert("permissions", listOf(what, (0 until (list?.length() ?: 0)).joinToString(", ") { list!!.optString(it) }).filter { it.isNotEmpty() }.joinToString(": ")).copy(request = p.optString("id"))
         }
         "question.asked" -> alert("questions", p.optJSONArray("questions")?.optJSONObject(0)?.optString("question").orEmpty())
         "form.created" -> {

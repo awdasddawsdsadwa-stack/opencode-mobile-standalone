@@ -30,6 +30,8 @@ function sameModel(left: ModelSelection | null, right: ModelSelection | null) {
 }
 
 interface CatalogState {
+  /** What the user picked in each chat since the app started. Wins over what the chat used before. */
+  picked: Record<string, { model: ModelSelection; variant: string | null }>
   agents: Agent[]
   commands: Command[]
   providers: Provider[]
@@ -44,14 +46,15 @@ interface CatalogState {
   load: (directory?: string) => Promise<void>
   setAgent: (name: string) => void
   setModel: (selection: ModelSelection | null) => void
-  /** The user picked this model: remember it for new chats and later launches. */
-  chooseModel: (selection: ModelSelection) => void
-  setVariant: (variant: string | null) => void
+  /** The user picked this model: remember it for this chat, for new chats and for later launches. */
+  chooseModel: (selection: ModelSelection, sessionID?: string) => void
+  setVariant: (variant: string | null, sessionID?: string) => void
   cycleAgent: (direction?: 1 | -1) => void
 }
 
 export const useCatalog = create<CatalogState>((set, get) => ({
   agents: [],
+  picked: {},
   commands: [],
   providers: [],
   defaults: {},
@@ -150,12 +153,17 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       variant: sameModel(state.model, selection) ? state.variant : null,
     })),
 
-  chooseModel: (selection) => {
+  chooseModel: (selection, sessionID) => {
     get().setModel(selection)
+    if (sessionID) set((state) => ({ picked: { ...state.picked, [sessionID]: { model: selection, variant: state.variant } } }))
     void useSettings.getState().setLastModel(selection).catch(() => {})
   },
 
-  setVariant: (variant) => set({ variant }),
+  setVariant: (variant, sessionID) =>
+    set((state) => ({
+      variant,
+      ...(sessionID && state.model ? { picked: { ...state.picked, [sessionID]: { model: state.model, variant } } } : {}),
+    })),
 
   cycleAgent: (direction = 1) => {
     const { agents, agent } = get()

@@ -25,11 +25,12 @@ class BridgeServer(
   screen: PhoneScreen? = null,
   ownPackage: String = "",
   showBar: () -> Unit = {},
+  showRequest: () -> Unit = {},
   /** Where the engine is, for following what it does. */
   private val onEngine: (port: Int, password: String) -> Unit = { _, _ -> },
 ) {
   private val tools = DeviceTools(shell)
-  private val phone = PhoneTools(screen, control, ownPackage, showBar)
+  private val phone = PhoneTools(screen, control, ownPackage, showBar, showRequest)
   private val pool = Executors.newCachedThreadPool()
   @Volatile private var socket: ServerSocket? = null
 

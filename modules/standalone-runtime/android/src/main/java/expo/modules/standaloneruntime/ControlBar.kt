@@ -95,7 +95,7 @@ class ControlBar : Service() {
     val request = JSONObject().put("bar", area?.let { JSONArray(it.toList()) } ?: JSONObject.NULL)
     val state = Assistant.control(this, request)
     val now = System.currentTimeMillis()
-    val question = state?.optJSONObject("question")
+    val question = state?.optJSONObject("question")?.takeUnless { it.optBoolean("access") }
     val active = state?.optBoolean("active") == true
     main.post {
       // Queued before the service closed: drawing now would leave a bar nobody can remove.

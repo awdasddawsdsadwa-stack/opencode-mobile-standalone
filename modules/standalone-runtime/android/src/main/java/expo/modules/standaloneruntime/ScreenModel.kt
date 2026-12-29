@@ -59,6 +59,28 @@ class ScreenText(val snapshot: Snapshot, val elements: List<Element>, val cut: B
   fun at(x: Int, y: Int): Element? =
     elements.filter { it.ref != null && it.node.box.contains(x, y) }.minByOrNull { it.node.box.width.toLong() * it.node.box.height }
 
+  fun labels() = elements.map { it.label }
+
+  /**
+   * What a person means by [wanted]. The best kind of match wins: the exact
+   * name, then the title of a row, then the start, then anywhere. Several of
+   * the best kind are all returned, for the model to choose.
+   */
+  fun match(wanted: String, fields: Boolean = false, anything: Boolean = false): List<Element> {
+    val w = wanted.trim().lowercase()
+    if (w.isEmpty()) return emptyList()
+    val kinds: List<(String) -> Boolean> = listOf(
+      { it == w }, { it.substringBefore(" · ") == w }, { it.split(" · ").contains(w) }, { it.startsWith(w) }, { it.contains(w) },
+    )
+    // Plain text counts only when nothing touchable fits: a heading often repeats a button's name.
+    val pools = if (fields) listOf(elements.filter { it.node.editable }) else listOf(elements.filter { it.ref != null && !it.node.scrollable }, elements.filter { it.ref == null })
+    for (pool in pools) for (kind in kinds) {
+      val found = pool.filter { kind(it.label.lowercase()) || fields && kind(it.node.hint.lowercase()) }
+      if (found.isNotEmpty()) return if (anything) found else found.distinctBy { it.node.box }
+    }
+    return emptyList()
+  }
+
   fun render(): String {
     if (elements.isEmpty()) return "(nothing readable on this screen)"
     val lines = elements.map { e ->

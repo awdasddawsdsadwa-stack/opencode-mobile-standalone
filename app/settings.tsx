@@ -34,6 +34,15 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets()
   const engine = useStandalone((s) => s.engine)
   const adbConnected = useStandalone((s) => s.adbStatus.connected)
+  const skipApprovals = useAssistant((s) => s.status?.skipApprovals ?? false)
+  const toggleSkipApprovals = (on: boolean) => {
+    const { setSkipApprovals } = useAssistant.getState()
+    if (!on) return void setSkipApprovals(false)
+    Alert.alert(t("settings.security.skipApprovals.confirmTitle"), t("settings.security.skipApprovals.confirmMessage"), [
+      { text: t("common.cancel"), style: "cancel" },
+      { text: t("settings.security.skipApprovals.confirm"), style: "destructive", onPress: () => void setSkipApprovals(true) },
+    ])
+  }
   const phoneControl = useAssistant((s) => s.status?.ready ?? false)
   const onPhone = engine !== "unavailable"
   const [languageOpen, setLanguageOpen] = useState(false)
@@ -175,6 +184,15 @@ export default function SettingsScreen() {
           onChange={(value) => void updateSettings({ requireBiometricForMessages: value })}
           disabled={!hasBiometrics || !settings.requireBiometric}
         />
+        {onPhone ? (
+          <ToggleRow
+            icon="flash-outline"
+            title={t("settings.security.skipApprovals.label")}
+            subtitle={t("settings.security.skipApprovals.description")}
+            value={skipApprovals}
+            onChange={toggleSkipApprovals}
+          />
+        ) : null}
         {settings.requireBiometric ? <Row icon="exit-outline" title={t("settings.security.lockNow.label")} subtitle={t("settings.security.lockNow.description")} onPress={lock} /> : null}
       </Section>
 

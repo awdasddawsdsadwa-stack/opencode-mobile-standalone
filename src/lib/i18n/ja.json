@@ -31,6 +31,13 @@
       "lockNow": {
         "label": "今すぐアプリをロック",
         "description": "再び開くときに認証が必要になります"
+      },
+      "skipApprovals": {
+        "label": "承認を省略",
+        "description": "コマンドやファイルの変更を確認なしで実行",
+        "confirmTitle": "承認を省略しますか？",
+        "confirmMessage": "この端末のエージェントは、確認なしでコマンドを実行し、ファイルを変更・削除します。失っても困らない作業でのみ使ってください。",
+        "confirm": "省略する"
       }
     },
     "notifications": {

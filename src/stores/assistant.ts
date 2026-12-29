@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import StandaloneRuntime from "../../modules/standalone-runtime"
-import type { AssistantOptions, PhoneControlStatus } from "../../modules/standalone-runtime/src/StandaloneRuntimeModule"
+import type { AssistantOptions, PhoneControlStatus, PhoneMode } from "../../modules/standalone-runtime/src/StandaloneRuntimeModule"
+import { quickVariant } from "../lib/session-model"
 import { useCatalog } from "./catalog"
 import { BUILT_IN_ID, useConnections } from "./connections"
 import { useSettings } from "./settings"
@@ -10,8 +11,10 @@ interface AssistantState {
   /** Null until it has been read. */
   status: PhoneControlStatus | null
   refresh: () => Promise<void>
-  /** Restarts the engine, which only reads its tools when it starts. Throws with a reason to show. */
-  setEnabled: (on: boolean) => Promise<void>
+  /** Restarts the engine when phone control goes on or off, because it only reads its tools when it starts. Throws with a reason to show. */
+  setMode: (mode: PhoneMode) => Promise<void>
+  setUnattended: (on: boolean) => Promise<void>
+  setSkipApprovals: (on: boolean) => Promise<void>
   setSpeak: (speak: boolean) => Promise<void>
   retest: () => Promise<void>
 }
@@ -25,15 +28,25 @@ export const useAssistant = create<AssistantState>((set, get) => ({
     set({ status: await StandaloneRuntime.getPhoneControl() })
   },
 
-  setEnabled: async (on) => {
+  setMode: async (mode) => {
     if (!StandaloneRuntime) return
-    const before = get().status?.enabled
-    const status = await StandaloneRuntime.setPhoneControl(on)
+    const before = get().status?.mode
+    const status = await StandaloneRuntime.setPhoneControl(mode)
     set({ status })
-    if (before !== status.enabled) {
+    if ((before === "off") !== (status.mode === "off")) {
       await useStandalone.getState().startServer(useStandalone.getState().infiniteActiveProxy)
       await useCatalog.getState().load(useConnections.getState().activeConnection?.directory)
     }
+  },
+
+  setUnattended: async (on) => {
+    if (!StandaloneRuntime) return
+    set({ status: await StandaloneRuntime.setPhoneUnattended(on) })
+  },
+
+  setSkipApprovals: async (on) => {
+    await share({ skipApprovals: on })
+    await get().refresh()
   },
 
   setSpeak: async (speak) => {
@@ -53,9 +66,14 @@ async function share(options: AssistantOptions) {
 
 /** Before a message goes to the phone's own engine: an earlier Stop no longer applies. */
 export async function preparePhoneControl(model?: { providerID: string; modelID: string }) {
-  if (!StandaloneRuntime || !useAssistant.getState().status?.enabled) return
+  if (!StandaloneRuntime || useAssistant.getState().status?.mode === "off") return
   if (useConnections.getState().activeConnection?.id !== BUILT_IN_ID) return
   await StandaloneRuntime.preparePhoneControl(model ? `${model.providerID}/${model.modelID}` : "").catch(() => {})
+}
+
+/** True when the user switched approvals off for the phone's own engine and that is where this chat runs. */
+export function skipsApprovals(): boolean {
+  return useAssistant.getState().status?.skipApprovals === true && useConnections.getState().activeConnection?.id === BUILT_IN_ID
 }
 
 let shared = ""
@@ -68,10 +86,11 @@ function sync() {
   const onPhone = useConnections.getState().activeConnection?.id === BUILT_IN_ID
   const { projectDir, workDir, loaded } = useStandalone.getState()
   const { notifications, loaded: settingsLoaded } = useSettings.getState()
-  const { model, variant } = useCatalog.getState()
+  const { model, providers } = useCatalog.getState()
+  const quick = quickVariant(providers.find((p) => p.id === model?.providerID)?.models.find((m) => m.id === model?.modelID)?.variants)
   const options: AssistantOptions = {
     // Another server's models mean nothing to the phone's engine.
-    ...(onPhone && model ? { model: { ...model, ...(variant ? { variant } : {}) } } : {}),
+    ...(onPhone && model ? { model: { ...model, ...(quick ? { variant: quick } : {}) } } : {}),
     ...(loaded ? { directory: projectDir || workDir } : {}),
     ...(settingsLoaded ? { alerts: notifications } : {}),
   }

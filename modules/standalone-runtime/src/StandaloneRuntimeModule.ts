@@ -93,9 +93,16 @@ export interface DevToolsStatus {
   installed: boolean
 }
 
+/** ask: a chat asks the user the first time it wants to use the phone. */
+export type PhoneMode = "off" | "ask" | "always"
+
 export interface PhoneControlStatus {
-  enabled: boolean
-  /** On, and able to show the bar with the Stop button. */
+  mode: PhoneMode
+  /** Pays, deletes and installs without asking. */
+  unattended: boolean
+  /** Tool approvals on the phone's own engine are given automatically. */
+  skipApprovals: boolean
+  /** Not off, and able to show the bar with the Stop button. */
   ready: boolean
   /** The phone access helper is running. */
   helper: boolean
@@ -111,6 +118,7 @@ export interface AssistantOptions {
   directory?: string
   speak?: boolean
   alerts?: Record<string, boolean>
+  skipApprovals?: boolean
 }
 
 interface StandaloneRuntimeNative {
@@ -152,8 +160,9 @@ interface StandaloneRuntimeNative {
   deleteSkill(name: string): Promise<boolean>
   setAgentBusy(busy: boolean): Promise<void>
   getPhoneControl(): Promise<PhoneControlStatus>
-  /** The engine has to restart before it knows. */
-  setPhoneControl(on: boolean): Promise<PhoneControlStatus>
+  /** Going to or from off, the engine has to restart before it knows. */
+  setPhoneControl(mode: PhoneMode): Promise<PhoneControlStatus>
+  setPhoneUnattended(on: boolean): Promise<PhoneControlStatus>
   /** JSON of AssistantOptions. */
   setAssistantOptions(json: string): Promise<void>
   /** Call before a chat that may use the phone: ends an earlier Stop, and says which model to test. */

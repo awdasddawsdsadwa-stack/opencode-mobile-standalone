@@ -275,7 +275,7 @@ export function Composer({
 }
 
 /** The pickers cover the whole screen, so the screen renders them next to its content rather than inside the composer. */
-export function ComposerPickers({ sheets }: { sheets: ComposerSheets }) {
+export function ComposerPickers({ sheets, sessionID }: { sheets: ComposerSheets; sessionID?: string }) {
   const providers = useCatalog((c) => c.providers)
   const model = useCatalog((c) => c.model)
   const variant = useCatalog((c) => c.variant)
@@ -284,8 +284,8 @@ export function ComposerPickers({ sheets }: { sheets: ComposerSheets }) {
   const variants = model ? providers.find((p) => p.id === model.providerID)?.models.find((m) => m.id === model.modelID)?.variants : undefined
   return (
     <>
-      <ModelPicker sheetRef={sheets.modelRef} providers={providers} selected={model} onSelect={(providerID, modelID) => chooseModel({ providerID, modelID })} />
-      <VariantPicker sheetRef={sheets.variantRef} variants={variants} selected={variant} onSelect={setVariant} />
+      <ModelPicker sheetRef={sheets.modelRef} providers={providers} selected={model} onSelect={(providerID, modelID) => chooseModel({ providerID, modelID }, sessionID)} />
+      <VariantPicker sheetRef={sheets.variantRef} variants={variants} selected={variant} onSelect={(next) => setVariant(next, sessionID)} />
     </>
   )
 }

@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /**
@@ -25,7 +26,7 @@ class AgentAlerts : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     fun text(name: String) = intent?.getStringExtra(name).orEmpty()
-    val alert = Alert(text("kind"), text("session"), text("text"), text("directory"))
+    val alert = Alert(text("kind"), text("session"), text("text"), text("directory"), text("request"))
     work.execute {
       runCatching { show(applicationContext, alert) }
       stopSelf(startId)
@@ -42,7 +43,7 @@ class AgentAlerts : Service() {
     fun command(packageName: String, a: Alert): String {
       val q = DeviceTools.Companion::quote
       return "am startservice -n ${q("$packageName/${AgentAlerts::class.java.name}")} --es kind ${q(a.kind)} --es session ${q(a.session)} " +
-        (if (a.text.isEmpty()) "" else "--es text ${q(a.text)} ") + (if (a.directory.isEmpty()) "" else "--es directory ${q(a.directory)}")
+        (if (a.text.isEmpty()) "" else "--es text ${q(a.text)} ") + (if (a.directory.isEmpty()) "" else "--es directory ${q(a.directory)} ") + (if (a.request.isEmpty()) "" else "--es request ${q(a.request)}")
     }
 
     fun post(context: Context, a: Alert) {
@@ -53,6 +54,15 @@ class AgentAlerts : Service() {
     /** Runs off the main thread: it asks the engine for the chat's title and reply. */
     private fun show(app: Context, a: Alert) {
       val config = AssistantConfig.read(app)
+      val client = AssistantClient("http://127.0.0.1:${config.optInt("port", 4096)}", config.optString("password"), a.directory)
+      if (a.kind == "permissions" && config.optBoolean("skipApprovals") && a.request.isNotEmpty() && client.ready()) {
+        // The app answers too when it is awake; whoever is second gets an error that means nothing.
+        if (runCatching { client.approve(a.session, a.request) }.isSuccess) return
+      }
+      // The task is over, so the bar has nothing left to show and "allow this time" ends.
+      if ((a.kind == "completed" || a.kind == "errors") && client.ready() && runCatching { client.idle() }.getOrDefault(false)) {
+        Assistant.control(app, JSONObject().put("do", "finish"))
+      }
       if (config.optJSONObject("alerts")?.optBoolean(a.kind, true) == false) return
       if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
       if (onScreen()) return
@@ -64,7 +74,6 @@ class AgentAlerts : Service() {
       if (now - (recent[key] ?: 0) < 5_000) return
       recent[key] = now
 
-      val client = AssistantClient("http://127.0.0.1:${config.optInt("port", 4096)}", config.optString("password"), a.directory)
       val chat = if (client.ready()) runCatching { client.about(a.session) }.getOrNull() else null
       // The agent's own helpers finish all the time; only the chat itself is news.
       if (chat?.isSubagent == true && (a.kind == "completed" || a.kind == "errors")) return

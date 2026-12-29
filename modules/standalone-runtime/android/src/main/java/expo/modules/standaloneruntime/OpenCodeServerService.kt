@@ -234,7 +234,7 @@ class OpenCodeServerService : Service() {
     val password = config.optString("password")
     if (!running || password.isEmpty()) return
     val port = config.optInt("port", 4096)
-    val told = Assistant.control(this, JSONObject().put("engine", JSONObject().put("port", port).put("password", password)))
+    val told = Assistant.control(this, JSONObject().put("engine", JSONObject().put("port", port).put("password", password)).put("set", AssistantConfig.controlSettings(config)))
     if (told == null || ShellHelper.ping(bridgeToken(this)) == null) watcher.watch(port, password)
   }
 
@@ -284,7 +284,7 @@ class OpenCodeServerService : Service() {
     val after = AgentEnvironment.upsertManagedBlock(
       before,
       AgentEnvironment.instructions(
-        AgentEnvironment.Paths(home.absolutePath, workDir.absolutePath, Workspaces.isShared(workDir)),
+        AgentEnvironment.Paths(home.absolutePath, workDir.absolutePath, Workspaces.isShared(workDir), phoneControl),
       ),
     )
     if (after != before) AgentEnvironment.writeAtomic(agents, after)

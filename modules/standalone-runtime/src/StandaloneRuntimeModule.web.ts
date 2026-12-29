@@ -8,6 +8,7 @@ import type {
   WorkspaceList,
   DevToolsStatus,
   PhoneControlStatus,
+  PhoneMode,
 } from "./StandaloneRuntimeModule"
 
 const unavailable = async (): Promise<never> => {
@@ -76,8 +77,9 @@ export default {
   saveSkill: async () => false,
   deleteSkill: async () => false,
   setAgentBusy: async () => {},
-  getPhoneControl: async (): Promise<PhoneControlStatus> => ({ enabled: false, ready: false, helper: false, vision: null, speak: true, isDefaultAssistant: false }),
-  setPhoneControl: unavailable as unknown as (on: boolean) => Promise<PhoneControlStatus>,
+  getPhoneControl: async (): Promise<PhoneControlStatus> => ({ mode: "ask", unattended: false, skipApprovals: false, ready: false, helper: false, vision: null, speak: true, isDefaultAssistant: false }),
+  setPhoneControl: unavailable as unknown as (mode: PhoneMode) => Promise<PhoneControlStatus>,
+  setPhoneUnattended: unavailable as unknown as (on: boolean) => Promise<PhoneControlStatus>,
   setAssistantOptions: async () => {},
   preparePhoneControl: async () => false,
   forgetPhoneVision: unavailable as unknown as () => Promise<PhoneControlStatus>,

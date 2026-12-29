@@ -13,12 +13,17 @@ import java.io.File
 class ControlState(private val file: File? = null, private val now: () -> Long = System::currentTimeMillis) {
   class Stopped : Exception(STOPPED)
 
-  class Question(val id: Int, val text: String, val options: List<String>) {
+  /** An [access] question is whether the phone may be used at all. It has its own screen, since the bar isn't allowed yet. */
+  class Question(val id: Int, val text: String, val options: List<String>, val access: Boolean) {
     var answer: String? = null
   }
 
   private val lock = Object()
-  private var enabled = false
+  private var mode = ASK
+  /** The user said "this time". Ends with the task. */
+  private var allowedAt = 0L
+  /** Pay, delete and install without asking. The user's choice, off unless they switch it on. */
+  private var unattended = false
   private var model = ""
   private val vision = HashMap<String, Boolean>()
   private var step = ""
@@ -34,7 +39,8 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   init {
     runCatching {
       val saved = JSONObject(file!!.readText())
-      enabled = saved.optBoolean("enabled")
+      mode = saved.optString("mode").ifEmpty { if (saved.optBoolean("enabled")) ALWAYS else ASK }
+      unattended = saved.optBoolean("unattended")
       model = saved.optString("model")
       saved.optJSONObject("vision")?.let { v -> v.keys().forEach { vision[it] = v.getBoolean(it) } }
     }
@@ -43,7 +49,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   private fun save() {
     val f = file ?: return
     runCatching {
-      f.writeText(JSONObject().put("enabled", enabled).put("model", model).put("vision", JSONObject(vision as Map<*, *>)).toString())
+      f.writeText(JSONObject().put("mode", mode).put("unattended", unattended).put("model", model).put("vision", JSONObject(vision as Map<*, *>)).toString())
       // Other apps can reach this folder, and must not be able to switch phone control on.
       f.setReadable(false, false)
       f.setReadable(true, true)
@@ -52,7 +58,24 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
     }
   }
 
-  fun isEnabled() = synchronized(lock) { enabled }
+  fun isOff() = synchronized(lock) { mode == OFF }
+
+  fun isUnattended() = synchronized(lock) { unattended }
+
+  fun isAllowed() = synchronized(lock) {
+    mode == ALWAYS || mode == ASK && allowedAt != 0L && now() - maxOf(allowedAt, lastUsedAt) < ONCE_MS
+  }
+
+  /** Ask whether the phone may be used. [show] opens the request. True when allowed. */
+  fun requestAccess(show: () -> Unit): Boolean? {
+    Thread(show, "show-request").start()
+    return when (ask("", listOf("once", "always", "no"), access = true)) {
+      "once" -> synchronized(lock) { allowedAt = now(); true }
+      "always" -> synchronized(lock) { mode = ALWAYS; save(); true }
+      null -> null
+      else -> false
+    }
+  }
 
   /** Null when this model has not been tested. */
   fun canSee(): Boolean? = synchronized(lock) { vision[model] }
@@ -63,7 +86,8 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   }
 
   fun configure(change: JSONObject) = synchronized(lock) {
-    if (change.has("enabled")) enabled = change.getBoolean("enabled")
+    if (change.has("mode")) mode = change.getString("mode")
+    if (change.has("unattended")) unattended = change.getBoolean("unattended")
     if (change.has("model")) model = change.getString("model")
     if (change.optBoolean("forgetVision")) vision.clear()
     save()
@@ -75,6 +99,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   fun stop() = synchronized(lock) {
     stoppedAt = now()
     lastUsedAt = 0
+    allowedAt = 0
     barSeenAt = 0
     step = ""
     question = null
@@ -84,6 +109,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   /** The agent finished. Unlike [stop], it may start again. */
   fun finish() = synchronized(lock) {
     lastUsedAt = 0
+    allowedAt = 0
     barSeenAt = 0
     step = ""
     question = null
@@ -153,9 +179,9 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   // --- Questions ---
 
   /** Ask the user and wait. Null when nobody answered. */
-  fun ask(text: String, options: List<String>, timeoutMs: Long = ASK_MS, showBar: () -> Unit = {}): String? = synchronized(lock) {
+  fun ask(text: String, options: List<String>, timeoutMs: Long = ASK_MS, access: Boolean = false, showBar: () -> Unit = {}): String? = synchronized(lock) {
     checkStopped()
-    val q = Question(++questions, text, options)
+    val q = Question(++questions, text, options, access)
     question = q
     val deadline = System.currentTimeMillis() + timeoutMs
     try {
@@ -165,13 +191,13 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
         val left = deadline - System.currentTimeMillis()
         if (left <= 0) return null
         // A question nobody can see is no question.
-        if (!barUp()) Thread(showBar, "show-bar").start()
+        if (!access && !barUp()) Thread(showBar, "show-bar").start()
         lock.wait(minOf(left, BAR_CHECK_MS))
       }
       q.answer
     } finally {
       if (question === q) question = null
-      if (stoppedAt == 0L) lastUsedAt = now()
+      if (stoppedAt == 0L && !access) lastUsedAt = now()
     }
   }
 
@@ -183,17 +209,23 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   fun describe(): JSONObject = synchronized(lock) {
     val q = question
     JSONObject()
-      .put("enabled", enabled)
+      .put("mode", mode)
+      .put("unattended", unattended)
       .put("active", active())
       .put("step", step)
       .put("dock", dock)
       .put("hidden", hidden)
       .put("model", model)
       .put("vision", vision[model] ?: JSONObject.NULL)
-      .put("question", if (q == null) JSONObject.NULL else JSONObject().put("id", q.id).put("text", q.text).put("options", JSONArray(q.options)))
+      .put("question", if (q == null) JSONObject.NULL else JSONObject().put("id", q.id).put("text", q.text).put("options", JSONArray(q.options)).put("access", q.access))
   }
 
   companion object {
+    const val OFF = "off"
+    const val ASK = "ask"
+    const val ALWAYS = "always"
+    /** How long "this time" lasts without anything happening. */
+    private const val ONCE_MS = 10 * 60_000L
     const val STOPPED = "The user pressed Stop. Don't try again or look for another way. Say briefly where you got to, and wait for them."
     private const val STOP_HOLDS_MS = 5 * 60_000L
     /** Models can think for a while between steps. */

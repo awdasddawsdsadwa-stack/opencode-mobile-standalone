@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import org.json.JSONObject
 import java.util.Locale
@@ -87,7 +88,7 @@ object Assistant {
 
   private fun exchange(app: Context, text: String, previous: String?, mine: Int): String? {
     val config = AssistantConfig.read(app)
-    if (!config.optBoolean("phoneControl")) throw AssistantClient.Failed("Phone control is off. Turn it on in Settings > Phone control.")
+    if (AssistantConfig.phoneMode(config) == ControlState.OFF) throw AssistantClient.Failed("Phone control is off. Turn it on in Settings > Phone control.")
     val model = config.optJSONObject("model")
     OpenCodeServerService.setAgentBusy(app, true)
     val c = connect(app, config, mine) ?: return null
@@ -100,7 +101,7 @@ object Assistant {
     var quietSince = System.currentTimeMillis()
     var failures = 0
     while (mine == run) {
-      Thread.sleep(400)
+      Thread.sleep(250)
       val p = try {
         c.progress(session).also { failures = 0 }
       } catch (t: Throwable) {
@@ -159,6 +160,21 @@ object Assistant {
   }
 
   fun control(context: Context, request: JSONObject): JSONObject? = ShellHelper.control(OpenCodeServerService.bridgeToken(context), request)
+
+  /**
+   * What the bar with the Stop button needs: drawing over other apps, which the
+   * shell can allow, and notifications for the screens where Android hides it.
+   * Null when all is well, else what is missing.
+   */
+  fun prepareBar(app: Context): String? {
+    val notices = app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    if (!notices.areNotificationsEnabled()) return "Allow notifications for this app first. On some screens that is the only place Android lets the Stop button show."
+    if (Settings.canDrawOverlays(app)) return null
+    val res = runCatching { ShellHelper.exec(OpenCodeServerService.bridgeToken(app), "appops set ${app.packageName} SYSTEM_ALERT_WINDOW allow", 20) }
+    // The setting takes a moment to reach this process.
+    repeat(10) { if (Settings.canDrawOverlays(app)) return null; Thread.sleep(100) }
+    return "Android didn't allow drawing over other apps. ${res.getOrNull()?.let { DeviceTools.formatResult(it).trim() }.orEmpty()}"
+  }
 
   // --- Voice ---
 

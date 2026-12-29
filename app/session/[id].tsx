@@ -43,6 +43,7 @@ import {
 import { useSessions } from "../../src/stores/sessions"
 import StandaloneRuntime from "../../modules/standalone-runtime"
 import { useStandalone } from "../../src/stores/standalone"
+import { lastUsedModel } from "../../src/lib/session-model"
 import { useEvents, refreshPending, resyncStatuses } from "../../src/stores/events"
 import { useConnections } from "../../src/stores/connections"
 import { useAuth } from "../../src/stores/auth"
@@ -583,21 +584,18 @@ export default function SessionScreen() {
     }, [id, directory, hasClient]),
   )
 
-  // Sync model chip from latest assistant message
+  // Start from the model this chat used last. Only when the chat opens: later
+  // messages must not undo what the user picked since.
+  const hasMessages = (messages?.length ?? 0) > 0
   useEffect(() => {
-    if (!messages || messages.length === 0) return
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const msg = messages[i]
-      if (msg.role === "assistant" && msg.providerID && msg.modelID) {
-        setModel({ providerID: msg.providerID, modelID: msg.modelID })
-        return
-      }
-      if (msg.role === "user" && msg.model) {
-        setModel(msg.model)
-        return
-      }
-    }
-  }, [currentSession?.id, messages?.length])
+    if (!currentSession || !hasMessages) return
+    const { picked, setVariant } = useCatalog.getState()
+    const mine = picked[currentSession.id]
+    const start = mine?.model ?? lastUsedModel(messages)
+    if (!start) return
+    setModel(start)
+    if (mine) setVariant(mine.variant)
+  }, [currentSession?.id, hasMessages])
 
   const handleBuiltinCommand = useCallback(
     async (trigger: string) => {
@@ -1394,7 +1392,7 @@ export default function SessionScreen() {
         </View>
       </KeyboardAvoidingView>
 
-      <ComposerPickers sheets={sheets} />
+      <ComposerPickers sheets={sheets} sessionID={id} />
     </>
   )
 }

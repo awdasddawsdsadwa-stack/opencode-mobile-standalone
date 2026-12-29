@@ -24,11 +24,15 @@ class StandaloneRuntimeModule : Module() {
   private fun phoneControl(): Map<String, Any?> {
     val app = ctx()
     val saved = AssistantConfig.read(app)
-    val live = Assistant.control(app, JSONObject().put("set", JSONObject().put("model", AssistantConfig.modelKey(saved))))
+    val mode = AssistantConfig.phoneMode(saved)
+    val live = Assistant.control(app, JSONObject().put("set", AssistantConfig.controlSettings(saved).put("model", AssistantConfig.modelKey(saved))))
     return mapOf(
-      "enabled" to saved.optBoolean("phoneControl"),
+      "mode" to mode,
+      "unattended" to saved.optBoolean("unattended"),
+      "skipApprovals" to saved.optBoolean("skipApprovals"),
       // The helper keeps its own copy, which it loses if the phone's temporary folder is cleared.
-      "ready" to (live?.optBoolean("enabled") == true && Settings.canDrawOverlays(app)),
+      // While it still has to ask, being allowed to draw the bar is part of the question.
+      "ready" to (live != null && mode != ControlState.OFF && (mode == ControlState.ASK || Settings.canDrawOverlays(app))),
       "helper" to (live != null),
       "vision" to live?.opt("vision")?.takeIf { it is Boolean },
       "speak" to saved.optBoolean("speak", true),
@@ -123,22 +127,26 @@ class StandaloneRuntimeModule : Module() {
       withContext(Dispatchers.IO) { phoneControl() }
     }
 
-    /** Turning it on also allows drawing over other apps, which the bar with the Stop button needs. */
-    AsyncFunction("setPhoneControl") Coroutine { on: Boolean ->
+    /** off, ask or always. Always also allows drawing over other apps, which the bar with the Stop button needs. */
+    AsyncFunction("setPhoneControl") Coroutine { mode: String ->
       withContext(Dispatchers.IO) {
         val app = ctx()
-        if (on) {
+        require(mode in listOf(ControlState.OFF, ControlState.ASK, ControlState.ALWAYS)) { "Unknown mode $mode" }
+        if (mode == ControlState.ALWAYS) {
           check(AdbShellManager.ensureConnected()) { "Turn on phone access first" }
-          // On screens where Android hides the bar, this is where Stop is.
-          check((app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).areNotificationsEnabled()) {
-            "Allow notifications for this app first. On some screens that is the only place Android lets the Stop button show."
-          }
-          val res = AdbShellManager.exec("appops set ${app.packageName} SYSTEM_ALERT_WINDOW allow", 20)
-          check(Settings.canDrawOverlays(app)) { "Android didn't allow drawing over other apps. ${DeviceTools.formatResult(res).trim()}" }
+          Assistant.prepareBar(app)?.let { throw IllegalStateException(it) }
         }
-        val reply = Assistant.control(app, JSONObject().put("do", if (on) "resume" else "stop").put("set", JSONObject().put("enabled", on)))
-        check(!on || reply != null) { "Phone access is still starting. Try again in a few seconds." }
-        AssistantConfig.update(app) { it.put("phoneControl", on) }
+        val reply = Assistant.control(app, JSONObject().put("do", if (mode == ControlState.OFF) "stop" else "resume").put("set", JSONObject().put("mode", mode)))
+        check(mode != ControlState.ALWAYS || reply != null) { "Phone access is still starting. Try again in a few seconds." }
+        AssistantConfig.update(app) { it.put("phoneMode", mode) }
+        phoneControl()
+      }
+    }
+
+    /** Pay, delete and install without asking first. */
+    AsyncFunction("setPhoneUnattended") Coroutine { on: Boolean ->
+      withContext(Dispatchers.IO) {
+        AssistantConfig.update(ctx()) { it.put("unattended", on) }
         phoneControl()
       }
     }
@@ -147,7 +155,7 @@ class StandaloneRuntimeModule : Module() {
     AsyncFunction("setAssistantOptions") Coroutine { json: String ->
       withContext(Dispatchers.IO) {
         val change = JSONObject(json)
-        AssistantConfig.update(ctx()) { saved -> listOf("model", "directory", "speak", "alerts").filter { change.has(it) }.forEach { saved.put(it, change.get(it)) } }
+        AssistantConfig.update(ctx()) { saved -> listOf("model", "directory", "speak", "alerts", "skipApprovals").filter { change.has(it) }.forEach { saved.put(it, change.get(it)) } }
       }
     }
 

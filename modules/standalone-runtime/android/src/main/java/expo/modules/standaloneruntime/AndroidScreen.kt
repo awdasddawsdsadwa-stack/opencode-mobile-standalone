@@ -126,11 +126,11 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
       if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION && w.type != AccessibilityWindowInfo.TYPE_SYSTEM) continue
       // The status and navigation bars. The open notification shade is much taller.
       if (w.type == AccessibilityWindowInfo.TYPE_SYSTEM && box.height < size.second * 3 / 10) {
-        val root = w.root
+        val root = rootOf(w)
         if (root?.packageName == ownPackage) barSeen = true
         if (root == null || root.packageName == "com.android.systemui") continue
       }
-      val root = w.root ?: continue
+      val root = rootOf(w) ?: continue
       val pkg = root.packageName?.toString().orEmpty()
       // Our own bar with the Stop button.
       if (pkg == ownPackage && w.type == AccessibilityWindowInfo.TYPE_SYSTEM) { barSeen = true; continue }
@@ -143,6 +143,10 @@ class AndroidScreen(private val shell: DeviceShell, private val ownPackage: Stri
     }
     return Snapshot(size.first, size.second, found, keyboard, barHidden = !barSeen)
   }
+
+  /** One request for the whole window where Android can (13 and later), instead of one per few nodes. */
+  private fun rootOf(w: AccessibilityWindowInfo): AccessibilityNodeInfo? =
+    if (Build.VERSION.SDK_INT >= 33) w.getRoot(AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID) else w.root
 
   private fun displaySize(windows: List<AccessibilityWindowInfo>): Pair<Int, Int> {
     runCatching {
