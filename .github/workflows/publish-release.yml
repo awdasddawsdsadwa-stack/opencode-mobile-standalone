@@ -1,13 +1,17 @@
 name: Publish release
 
-# Pushing a tag such as v0.5.0 publishes a GitHub release. The APK is one that
-# was already built, tested and signed: it is put on a temporary branch named
+# Run from the Actions tab: publishes a GitHub release and its tag. The APK is
+# one that was already built, tested and signed: it waits on a branch named
 # release-files/<tag>, in parts because GitHub refuses files over 100 MB. That
 # way the signing key never has to be in the repository. The branch is removed
 # afterwards.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version to publish
+        required: true
+        default: v0.5.0
 
 permissions:
   contents: write
@@ -18,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: release-files/${{ github.ref_name }}
+          ref: release-files/${{ inputs.tag }}
 
       - name: Put the APK back together and check it
         run: |
@@ -30,8 +34,8 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" "$(cat name.txt)" apk.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag --title "$(cat title.txt)" --notes-file notes.md
+          gh release create "$TAG" "$(cat name.txt)" apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$(cat title.txt)" --notes-file notes.md
           git push origin --delete "release-files/$TAG"
