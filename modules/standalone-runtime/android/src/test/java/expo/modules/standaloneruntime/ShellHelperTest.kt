@@ -18,7 +18,18 @@ class ShellHelperTest {
   @Before fun start() {
     val shell = ShellHelper.DirectShell("/bin/sh", tmp.root)
     server = BridgeServer(ShellHelper.PORT, token, shell, { mapOf("helper" to true, "version" to "7", "uid" to shell.uid) }, { stopped = true })
-    server.start()
+    var lastErr: java.net.BindException? = null
+    for (attempt in 1..20) {
+      try {
+        server.start()
+        lastErr = null
+        break
+      } catch (e: java.net.BindException) {
+        lastErr = e
+        Thread.sleep(100)
+      }
+    }
+    if (lastErr != null) throw lastErr
   }
 
   @After fun stop() = server.stop()
