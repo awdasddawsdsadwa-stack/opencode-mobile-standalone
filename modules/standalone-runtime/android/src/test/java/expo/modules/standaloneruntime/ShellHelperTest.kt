@@ -32,7 +32,8 @@ class ShellHelperTest {
   }
 
   @Test fun commandsKeepExitCodesAndOutput() {
-    val res = ShellHelper.exec(token, "echo 'a [exit:1] b'; echo é🚀; exit 7", 10)
+    // Octal, because a JVM encodes process arguments in the build machine's locale.
+    val res = ShellHelper.exec(token, "echo 'a [exit:1] b'; printf '\\303\\251\\360\\237\\232\\200\\n'; exit 7", 10)
     assertEquals(7, res.exitCode)
     assertEquals("a [exit:1] b\né🚀\n", res.stdout)
     assertEquals(124, ShellHelper.exec(token, "sleep 20", 1).exitCode)
