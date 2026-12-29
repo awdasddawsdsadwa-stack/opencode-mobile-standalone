@@ -92,6 +92,16 @@ class PhoneToolsTest {
     return (0 until (width / 12 - 6 + 2) / 7).joinToString("") { i -> known.getValue((0 until 7).joinToString("") { y -> (0 until 5).joinToString("") { x -> if (ink(3 + i * 7 + x, 3 + y)) "1" else "0" } }).toString() }
   }
 
+  /** The question being asked, however long a busy machine takes to get there. */
+  private fun question(): JSONObject {
+    val deadline = System.currentTimeMillis() + 10_000
+    while (System.currentTimeMillis() < deadline) {
+      state.describe().optJSONObject("question")?.let { return it }
+      Thread.sleep(5)
+    }
+    throw AssertionError("nothing was asked")
+  }
+
   // --- Eyesight ---
 
   @Test fun aModelThatReadsThePictureGetsScreenshots() {
@@ -215,7 +225,7 @@ class PhoneToolsTest {
     for ((reply, taps) in listOf("Don't" to 0, "Allow" to 1)) {
       screen.log.clear()
       val t = thread { call("tap", """{"element":2}""") }
-      val q = generateSequence { Thread.sleep(10); state.describe().optJSONObject("question") }.first { true }
+      val q = question()
       assertTrue(q.getString("text").contains("Pay now"))
       assertEquals("nothing happens before the answer", 0, screen.log.size)
       state.answer(q.getInt("id"), reply)
@@ -229,7 +239,7 @@ class PhoneToolsTest {
     val s = PhoneTools.PICTURE_SIDE / 1612.0
     val at = "[${(300 * s).toInt()},${(1450 * s).toInt()}]"
     val t = thread { call("gesture", """{"kind":"fingers","fingers":[[[50,300]],[$at]]}""") }
-    val q = generateSequence { Thread.sleep(10); state.describe().optJSONObject("question") }.first { true }
+    val q = question()
     state.answer(q.getInt("id"), "Don't")
     t.join(3000)
     assertEquals(emptyList<String>(), screen.log)
@@ -426,7 +436,7 @@ class PhoneToolsTest {
 
   private fun ask(answer: String?, call: () -> Unit) {
     val t = thread { call() }
-    val q = generateSequence { Thread.sleep(5); state.describe().optJSONObject("question") }.first { true }
+    val q = question()
     assertTrue(q.getBoolean("access"))
     assertEquals("nothing happens before the answer", emptyList<String>(), screen.log)
     if (answer == null) state.stop() else state.answer(q.getInt("id"), answer)
