@@ -5,6 +5,9 @@
 // as locale-resolve.test.ts.
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import en from "./en.json" with { type: "json" }
 import ru from "./ru.json" with { type: "json" }
 import zhHans from "./zh-Hans.json" with { type: "json" }
@@ -55,4 +58,20 @@ test("no translation value is an empty string", () => {
       assert.notEqual(value, "", `${name}.json: "${key}" is an empty string`)
     }
   }
+})
+
+test("every text the app asks for exists", () => {
+  // A wrong path shows the raw key on screen, and only once that screen is reached.
+  const root = fileURLToPath(new URL("../../../", import.meta.url))
+  const known = new Set(flattenKeys(en).map((key) => key.replace(/_(zero|one|two|few|many|other)$/, "")))
+  const missing: string[] = []
+  for (const folder of ["app", "src"]) {
+    for (const file of readdirSync(join(root, folder), { recursive: true }) as string[]) {
+      if (!/\.tsx?$/.test(file) || file.includes(".test.")) continue
+      for (const [, key] of readFileSync(join(root, folder, file), "utf8").matchAll(/\bt\(\s*["']([\w-]+(?:\.[\w-]+)+)["']/g)) {
+        if (!known.has(key)) missing.push(`${folder}/${file}: ${key}`)
+      }
+    }
+  }
+  assert.deepEqual(missing, [])
 })

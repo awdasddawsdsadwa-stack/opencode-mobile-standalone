@@ -215,6 +215,13 @@ export async function resyncStatuses() {
   fix.idle.forEach(markIdle)
 }
 
+/** The stream has no replay. After any gap, ask for everything it would have told us. */
+function catchUp() {
+  void resyncStatuses()
+  void refreshAllPending()
+  if (useSessions.getState().currentSession) void useSessions.getState().refreshMessages()
+}
+
 /** For servers that can't say what is running: judge busy chats by their last message. Never marks one busy. */
 async function resyncFromMessages() {
   const busy = Object.entries(useEvents.getState().sessionStatus).filter(([, status]) => status.type === "busy")
@@ -347,8 +354,7 @@ export const useEvents = create<EventsState>((set, get) => ({
           // Only now, with the stream live: from here on nothing is missed.
           if (!resynced) {
             resynced = true
-            void resyncStatuses()
-            void refreshAllPending()
+            catchUp()
           }
 
           // Liveness-only: no session payload to dispatch.
@@ -695,7 +701,7 @@ export const useEvents = create<EventsState>((set, get) => ({
     if (!connState.client) return
     // Whatever happens to the stream below, the app may have been paused, and a
     // stream that looks alive can still have lost events.
-    void resyncStatuses()
+    catchUp()
     // Deduplicated resume (#186): a foreground event and a network-restore
     // event often fire together, and neither may tear down a live stream or
     // race an attempt already dialling — both would open a second stream and
@@ -727,7 +733,6 @@ export const useEvents = create<EventsState>((set, get) => ({
     get().connect()
     const sessions = useSessions.getState()
     if (sessions.currentSession) {
-      sessions.refreshMessages()
       const session = sessions.currentSession
       const client = session.directory
         ? connState.clientForDirectory(session.directory) ?? connState.client

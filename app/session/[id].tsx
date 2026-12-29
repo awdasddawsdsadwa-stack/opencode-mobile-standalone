@@ -42,6 +42,7 @@ import {
 } from "../../src/components/chat"
 import { useSessions } from "../../src/stores/sessions"
 import StandaloneRuntime from "../../modules/standalone-runtime"
+import { useStandalone } from "../../src/stores/standalone"
 import { useEvents, refreshPending, resyncStatuses } from "../../src/stores/events"
 import { useConnections } from "../../src/stores/connections"
 import { useAuth } from "../../src/stores/auth"
@@ -131,6 +132,8 @@ export default function SessionScreen() {
 
   const authenticateForMessage = useAuth((s) => s.authenticateForMessage)
   const client = useConnections((s) => s.client)
+  const hasClient = client !== null
+  const engine = useStandalone((s) => s.engine)
   const clientForDirectory = useConnections((s) => s.clientForDirectory)
 
   // Use directory-aware client for sessions that belong to a project other than the active one
@@ -562,7 +565,8 @@ export default function SessionScreen() {
   // to its own session whenever it becomes visible again.
   useFocusEffect(
     useCallback(() => {
-      if (!id) return
+      // Opened from a notification, the chat can be here before the engine is.
+      if (!id || !hasClient) return
       // Refresh the agent/model catalog for this session's project so a stale
       // agent from another project can't be sent (and error) here.
       useCatalog.getState().load(directory)
@@ -576,7 +580,7 @@ export default function SessionScreen() {
         void resyncStatuses()
         void StandaloneRuntime?.clearAlert(id).catch(() => {})
       })
-    }, [id, directory]),
+    }, [id, directory, hasClient]),
   )
 
   // Sync model chip from latest assistant message
@@ -1233,9 +1237,9 @@ export default function SessionScreen() {
         {/* Subagent children (#187) — above the message list, outside the
             FlatList. Read-only; a load failure shows its own error + retry
             and never blocks the transcript. */}
-        {id ? <SubagentSection parentId={id} isDark={isDark} /> : null}
+        {id && hasClient ? <SubagentSection parentId={id} isDark={isDark} /> : null}
 
-        {isLoading ? (
+        {isLoading || (!hasClient && engine === "starting") ? (
           <View style={s.loading}>
             <ActivityIndicator size="large" color={theme.textStrong} />
           </View>

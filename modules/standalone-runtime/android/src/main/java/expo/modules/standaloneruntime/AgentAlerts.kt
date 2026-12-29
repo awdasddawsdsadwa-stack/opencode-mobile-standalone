@@ -119,7 +119,9 @@ class AgentAlerts : Service() {
         tag, 1,
         builder.setSmallIcon(R.drawable.oc_chat).setContentTitle(title).setContentText(body)
           .setStyle(Notification.BigTextStyle().bigText(body)).setColor(0xFFB8532E.toInt())
-          .setContentIntent(tap).setAutoCancel(true).setCategory(Notification.CATEGORY_MESSAGE).build(),
+          .setContentIntent(tap).setAutoCancel(true)
+          // Its own group, or Android folds it into the "running on this phone" notice.
+          .setGroup(tag).setCategory(Notification.CATEGORY_MESSAGE).build(),
       )
     }
 
