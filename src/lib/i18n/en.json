@@ -518,7 +518,8 @@
       "copy": "Copy",
       "copied": "Copied",
       "selectText": "Select text",
-      "edit": "Edit"
+      "edit": "Edit",
+      "stopped": "Stopped"
     }
   },
   "demo": {

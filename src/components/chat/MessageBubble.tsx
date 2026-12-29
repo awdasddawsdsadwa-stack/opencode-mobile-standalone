@@ -11,6 +11,7 @@ import { ReasoningBlock } from "./ReasoningBlock"
 import type { Message, Part } from "../../lib/sdk"
 import { hasSelectableContent } from "../../lib/message-text"
 import { messageBlocks } from "../../lib/tool-summary"
+import { wasStopped } from "../../lib/stopped"
 
 const SCREEN_WIDTH = Dimensions.get("window").width
 
@@ -95,13 +96,15 @@ export const MessageBubble = memo(
           {/* Run-level failure (assistant message carries `error` when the agent
               errored out). Without this an errored run looked identical to a
               successful one when reading history. */}
-          {message.error?.message && (
+          {message.error?.message && wasStopped(message.error.message) ? (
+            <Text style={s.stopped}>{t("chat.message.stopped")}</Text>
+          ) : message.error?.message ? (
             <View style={s.errorBlock}>
               <Text style={s.errorBlockText} selectable>
                 {message.error.message}
               </Text>
             </View>
-          )}
+          ) : null}
         </View>
 
         {/* Message actions are taps in a row under the message. Nothing here is
@@ -150,6 +153,7 @@ assistant: { marginBottom: 2 },
 actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginLeft: -10, marginBottom: 6 },
 actionsUser: { marginLeft: 0, marginRight: -6, marginBottom: 0 },
 messageText: { fontSize: 16, lineHeight: 24, color: t.textStrong },
+stopped: { marginTop: 6, fontSize: 14, color: t.textWeak },
 errorBlock: { marginTop: 8, padding: 12, borderRadius: 14, backgroundColor: t.surfaceCritical },
 errorBlockText: { color: t.error, fontSize: 14, lineHeight: 20 },
 imageScroll: { marginBottom: 8, flexGrow: 0 },

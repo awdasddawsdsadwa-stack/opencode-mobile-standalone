@@ -518,7 +518,8 @@
       "copy": "コピー",
       "copied": "コピーしました",
       "selectText": "テキストを選択",
-      "edit": "編集"
+      "edit": "編集",
+      "stopped": "停止しました"
     }
   },
   "demo": {
