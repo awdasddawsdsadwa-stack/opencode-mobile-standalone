@@ -1,5 +1,6 @@
 package expo.modules.standaloneruntime
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -16,16 +19,21 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import org.json.JSONArray
-import org.json.JSONObject
+import android.widget.TextView
+import android.widget.Toast
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.hypot
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * The bar over other apps while the assistant uses the phone: what it is
@@ -56,10 +64,23 @@ class ControlBar : Service() {
   private var heardAt = 0L
   private val onState: (Assistant.State) -> Unit = ::onAssistant
 
+  // --- Talking hands-free ---
+  private var talk: LiveVoice? = null
+  val talking get() = talk != null
+  private val sentences = LiveTalk.Sentences()
+  private var aloud = true
+  /** The user cut in, so the rest of this answer stays unsaid. */
+  private var cutOff = false
+  private var spokeAt = 0L
+  private var turnsSeen = 0
+  private var asking: JSONObject? = null
+  private var caption: TextView? = null
+  private var captionText = ""
+
   override fun onBind(intent: Intent?): IBinder? = null
 
   /** Whether a reply appears here. If not, it has to be a notification. */
-  val showsReplies get() = !closed && wasActive && !barHidden && Settings.canDrawOverlays(this)
+  val showsReplies get() = !closed && (wasActive && !barHidden || talking) && Settings.canDrawOverlays(this)
 
   override fun onCreate() {
     super.onCreate()
@@ -71,11 +92,13 @@ class ControlBar : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    latestStart = startId
     when (intent?.action) {
+      ACTION_LISTEN -> { startTalk(); return START_NOT_STICKY }
+      ACTION_MUTE -> { stopTalk(); return START_NOT_STICKY }
       ACTION_STOP -> { stop(); return START_NOT_STICKY }
       ACTION_ANSWER -> { answer(intent.getIntExtra("id", 0), intent.getStringExtra("value").orEmpty()); return START_NOT_STICKY }
     }
-    latestStart = startId
     heardAt = System.currentTimeMillis()
     wasActive = false
     // Up before the helper's first action, which waits for it.
@@ -87,6 +110,9 @@ class ControlBar : Service() {
 
   override fun onDestroy() {
     closed = true
+    main.removeCallbacks(keepTalking)
+    talk?.stop()
+    talk = null
     if (live === this) live = null
     poll.shutdownNow()
     Assistant.unlisten(onState)
@@ -105,6 +131,7 @@ class ControlBar : Service() {
     main.post {
       // Queued before the service closed: drawing now would leave a bar nobody can remove.
       if (closed) return@post
+      asking = question
       if (state != null) busy = active || question != null
       if (state != null) {
         barHidden = state.optBoolean("hidden")
@@ -125,7 +152,7 @@ class ControlBar : Service() {
         }
         now < holdUntil && !wasActive -> Unit
         now < replyUntil && !AgentAlerts.onScreen() -> { clearShade(); showReply(Assistant.state.reply) }
-        now < chatUntil && Assistant.state.session != null -> {
+        talking || now < chatUntil && Assistant.state.session != null -> {
           clearShade()
           // The app and the panel have the conversation themselves.
           if (AgentAlerts.onScreen()) hide() else showChat()
@@ -137,6 +164,16 @@ class ControlBar : Service() {
 
   private fun onAssistant(s: Assistant.State) {
     val over = s.phase == Assistant.Phase.DONE || s.phase == Assistant.Phase.FAILED
+    if (talking) {
+      // A message typed in the panel counts as a new turn too.
+      if (s.turns.size != turnsSeen) { turnsSeen = s.turns.size; sentences.fresh(); cutOff = false }
+      val next = sentences.take(s.reply, over)
+      if (aloud && !cutOff && !AgentAlerts.onScreen()) Assistant.say(this, next, after = true)
+      if (s.reply.isNotBlank()) caption(AssistantClient.speakable(s.reply)) else if (s.phase == Assistant.Phase.WORKING) caption("Thinking…")
+      chatUntil = System.currentTimeMillis() + CHAT_MS
+      if (over) busy = false
+      return
+    }
     if (over && showsReplies && !Assistant.panelOpen) {
       val now = System.currentTimeMillis()
       replyUntil = now + 12_000 + s.reply.length * 60L
@@ -202,15 +239,16 @@ class ControlBar : Service() {
 
   // --- Drawing. Main thread only. ---
 
-  private fun showStep(step: String, side: String) = draw("step:$step", side) {
+  private fun showStep(step: String, side: String) = draw("step:$talking:$step", side) {
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
     setPadding(ui.dp(16), ui.dp(5), ui.dp(5), ui.dp(5))
     addView(View(context).apply { background = ui.shape(ui.accent, 5) }, LinearLayout.LayoutParams(ui.dp(9), ui.dp(9)))
     addView(
-      ui.text(14f).apply { text = step; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = ui.dp(170); setOnClickListener { chat() } },
-      LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = ui.dp(10); marginEnd = ui.dp(2) },
+      ui.text(14f).apply { text = step; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = ui.dp(120); setOnClickListener { chat() } },
+      LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = ui.dp(10); marginEnd = ui.dp(8) },
     )
+    addView(mic(), LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)))
     addView(ui.icon(R.drawable.oc_chat, "Message the assistant") { chat() }, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
     addView(ui.button("Stop", true) { stop() })
   }
@@ -251,12 +289,125 @@ class ControlBar : Service() {
   }
 
   /** What is left when it is done: one tap to go on talking. */
-  private fun showChat() = draw(CHAT, "bottom") {
+  private fun showChat() = draw(if (talking) CHAT_LIVE else CHAT, "bottom") {
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
     setPadding(ui.dp(4), ui.dp(2), ui.dp(2), ui.dp(2))
+    addView(mic(), LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)))
+    if (talking) {
+      // A fixed width: a bar that grows with every word is hard to look at.
+      val words = ui.text(13f).apply { text = captionText; maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setOnClickListener { chat() } }
+      caption = words
+      addView(words, LinearLayout.LayoutParams(ui.dp(150), WRAP_CONTENT).apply { marginStart = ui.dp(10) })
+    }
     addView(ui.icon(R.drawable.oc_chat, "Message the assistant", ui.accent) { chat() }, LinearLayout.LayoutParams(ui.dp(46), ui.dp(46)))
-    addView(ui.icon(R.drawable.oc_close, "Close the chat") { chatUntil = 0; Assistant.leave(); hide() }, LinearLayout.LayoutParams(ui.dp(36), ui.dp(46)))
+    addView(ui.icon(R.drawable.oc_close, "Close the chat") { stopTalk(); chatUntil = 0; Assistant.leave(); hide() }, LinearLayout.LayoutParams(ui.dp(36), ui.dp(46)))
+  }
+
+  private fun mic() =
+    if (talking) ui.icon(R.drawable.oc_mic, "Turn the microphone off", Color.WHITE, ui.accent) { stopTalk() }
+    else ui.icon(R.drawable.oc_mic, "Talk hands-free", ui.accent) { startActivity(Intent(this, MicActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+
+  // --- Talking hands-free: the microphone stays on until it is switched off. ---
+
+  private val keepTalking = object : Runnable {
+    override fun run() {
+      val t = talk ?: return
+      if (Assistant.speaking) spokeAt = System.currentTimeMillis()
+      // The app and the panel have microphones of their own.
+      t.pause(AgentAlerts.onScreen())
+      main.postDelayed(this, 150)
+    }
+  }
+
+  private fun startTalk() {
+    if (talking || closed) return
+    val foreground = runCatching {
+      if (Build.VERSION.SDK_INT >= 26 && notices.getNotificationChannel(VOICE) == null) {
+        notices.createNotificationChannel(NotificationChannel(VOICE, "Hands-free talking", NotificationManager.IMPORTANCE_LOW))
+      }
+      val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, VOICE) else @Suppress("DEPRECATION") Notification.Builder(this)
+      val note = b.setSmallIcon(R.drawable.oc_mic).setColor(ui.accent).setOngoing(true)
+        .setContentTitle("The microphone is on").setContentText("Just talk. The assistant answers when you pause.")
+        .addAction(button("Turn off", 9, Intent(this, ControlBar::class.java).setAction(ACTION_MUTE))).build()
+      if (Build.VERSION.SDK_INT >= 30) startForeground(LISTENING, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(LISTENING, note)
+    }
+    foreground.exceptionOrNull()?.let {
+      OpenCodeServerService.appendLog("[phone] Hands-free talking could not start: ${it.message}")
+      Toast.makeText(this, "Android didn't allow the microphone here", Toast.LENGTH_LONG).show()
+      return
+    }
+    Assistant.hush()
+    Assistant.panel?.finish()
+    aloud = AssistantConfig.read(this).optBoolean("speak", true)
+    cutOff = false
+    replyUntil = 0
+    chatUntil = System.currentTimeMillis() + CHAT_MS
+    // What was answered before is not news.
+    sentences.reset()
+    sentences.take(Assistant.state.reply, true)
+    sentences.fresh()
+    turnsSeen = Assistant.state.turns.size
+    captionText = "Listening…"
+    talk = LiveVoice(this, ::hearing, ::said) { problem ->
+      stopTalk()
+      Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+    }
+    talk?.start()
+    main.post(keepTalking)
+    if (talking && !busy && !AgentAlerts.onScreen()) showChat()
+  }
+
+  private fun stopTalk() {
+    val t = talk ?: return
+    talk = null
+    main.removeCallbacks(keepTalking)
+    t.stop()
+    Assistant.hush()
+    caption = null
+    @Suppress("DEPRECATION") stopForeground(true)
+    if (!busy && !closed && shown.startsWith(CHAT)) showChat()
+  }
+
+  private fun caption(text: String) {
+    captionText = text
+    caption?.text = text
+  }
+
+  /** What the user is saying, without the assistant's own voice from the speaker. */
+  private fun user(text: String): String? =
+    if (Assistant.speaking || System.currentTimeMillis() - spokeAt < 1_500) LiveTalk.withoutEcho(text, Assistant.spoken) else text
+
+  private fun hearing(text: String) {
+    val words = user(text) ?: return
+    if (Assistant.speaking) {
+      if (!LiveTalk.interrupts(words)) return
+      cutOff = true
+      Assistant.hush()
+    }
+    caption(words)
+    // Not waiting for the pause: this one is urgent.
+    if (LiveTalk.isStop(words) && Assistant.state.phase == Assistant.Phase.WORKING) stop()
+  }
+
+  private fun said(text: String) {
+    val words = user(text) ?: return
+    if (Assistant.speaking && !LiveTalk.interrupts(words)) return
+    val question = asking
+    when {
+      LiveTalk.isMicOff(words) -> stopTalk()
+      LiveTalk.isStop(words) -> { cutOff = true; Assistant.hush(); if (Assistant.state.phase == Assistant.Phase.WORKING) stop() else caption("Listening…") }
+      question != null -> {
+        val options = question.optJSONArray("options") ?: JSONArray()
+        LiveTalk.answer(words, (0 until options.length()).map { options.optString(it) })?.let { asking = null; answer(question.optInt("id"), it) }
+      }
+      else -> {
+        cutOff = false
+        sentences.reset()
+        caption(words)
+        Assistant.send(this, words, aloud = false)
+      }
+    }
   }
 
   private fun chat() = AssistantActivity.open(this, listen = false, pinned = true)
@@ -273,26 +424,32 @@ class ControlBar : Service() {
   }
 
   private fun draw(what: String, side: String, fill: LinearLayout.() -> Unit) {
-    if (closed || what == shown && (side == dock || what == CHAT)) return
+    val small = what.startsWith(CHAT)
+    if (closed || what == shown && (side == dock || small)) return
     if (!Settings.canDrawOverlays(this)) { area = null; return }
-    val wide = !what.startsWith("step:") && what != CHAT
+    val wide = !what.startsWith("step:") && !small
     val params = WindowManager.LayoutParams(
       if (wide) resources.displayMetrics.widthPixels - ui.dp(24) else WRAP_CONTENT, WRAP_CONTENT,
       if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
       PixelFormat.TRANSLUCENT,
     ).apply {
-      gravity = (if (side == "top") Gravity.TOP else Gravity.BOTTOM) or if (what == CHAT) Gravity.END else Gravity.CENTER_HORIZONTAL
-      // The chat button sits above where apps put their own buttons.
-      y = ui.dp(if (what == CHAT) 150 else 6)
-      x = ui.dp(if (what == CHAT) 6 else 0)
+      if (small) {
+        gravity = Gravity.BOTTOM or if (place.left) Gravity.START else Gravity.END
+        y = place.up.coerceIn(0, maxOf(0, resources.displayMetrics.heightPixels - ui.dp(60)))
+        x = ui.dp(6)
+      } else {
+        gravity = (if (side == "top") Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
+        y = ui.dp(6)
+      }
       title = "Assistant"
     }
-    if (what != CHAT) dock = side
+    if (!small) dock = side
+    caption = null
     shown = what
     val current = view
     if (current == null) {
-      val v = LinearLayout(this).apply {
+      val v = Movable(this).apply {
         background = ui.shape(ui.card, 26, ui.line)
         elevation = ui.dp(6).toFloat()
         fill()
@@ -309,6 +466,63 @@ class ControlBar : Service() {
     }
   }
 
+  // --- Dragging the chat button ---
+
+  /** Where the chat button was left: at which side, and how far up. */
+  private class Place(var left: Boolean, var up: Int)
+
+  private val spot by lazy { getSharedPreferences("control_bar", Context.MODE_PRIVATE) }
+  // The first time, above where apps put their own buttons.
+  private val place by lazy { Place(spot.getBoolean("left", false), spot.getInt("up", ui.dp(150))) }
+
+  /** Follows a finger that moves, and leaves taps to the buttons inside. */
+  private inner class Movable(context: Context) : LinearLayout(context) {
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var fromX = 0f
+    private var fromY = 0f
+    private var startX = 0
+    private var startY = 0
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+      if (!shown.startsWith(CHAT)) return false
+      if (e.actionMasked == MotionEvent.ACTION_DOWN) grab(e)
+      return e.actionMasked == MotionEvent.ACTION_MOVE && hypot(e.rawX - fromX, e.rawY - fromY) > slop
+    }
+
+    private fun grab(e: MotionEvent) {
+      val p = layoutParams as WindowManager.LayoutParams
+      fromX = e.rawX; fromY = e.rawY; startX = p.x; startY = p.y
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+      if (!shown.startsWith(CHAT)) return super.onTouchEvent(e)
+      val p = layoutParams as WindowManager.LayoutParams
+      val screen = resources.displayMetrics
+      when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> grab(e)
+        MotionEvent.ACTION_MOVE -> {
+          val across = (e.rawX - fromX).toInt()
+          p.x = (startX + if (place.left) across else -across).coerceIn(0, maxOf(0, screen.widthPixels - width))
+          p.y = (startY - (e.rawY - fromY).toInt()).coerceIn(0, maxOf(0, screen.heightPixels - height))
+          runCatching { windows.updateViewLayout(this, p) }
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          // To the nearer side, out of the way.
+          val at = IntArray(2).also { getLocationOnScreen(it) }
+          place.left = at[0] + width / 2 < screen.widthPixels / 2
+          place.up = p.y
+          p.gravity = Gravity.BOTTOM or if (place.left) Gravity.START else Gravity.END
+          p.x = ui.dp(6)
+          runCatching { windows.updateViewLayout(this, p) }
+          spot.edit().putBoolean("left", place.left).putInt("up", place.up).apply()
+          main.postDelayed({ measure() }, 120)
+        }
+      }
+      return true
+    }
+  }
+
   private fun measure() {
     val v = view?.takeIf { it.isAttachedToWindow && it.width > 0 } ?: return
     val at = IntArray(2).also { v.getLocationOnScreen(it) }
@@ -316,6 +530,7 @@ class ControlBar : Service() {
   }
 
   private fun hide() {
+    caption = null
     view?.let { runCatching { windows.removeView(it) } }
     view = null
     shown = ""
@@ -326,6 +541,11 @@ class ControlBar : Service() {
     @Volatile var live: ControlBar? = null
       private set
     private const val CHAT = "chat"
+    private const val CHAT_LIVE = "chat:live"
+    private const val VOICE = "voice_chat"
+    private const val LISTENING = 40964
+    const val ACTION_LISTEN = "expo.modules.standaloneruntime.control.LISTEN"
+    private const val ACTION_MUTE = "expo.modules.standaloneruntime.control.MUTE"
     private const val CHAT_MS = 10 * 60_000L
     private const val SILENCE_MS = 10_000L
     private const val CHANNEL = "phone_control"

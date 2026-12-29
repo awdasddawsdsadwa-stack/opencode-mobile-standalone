@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
+import { Alert, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import * as Clipboard from "expo-clipboard"
@@ -7,6 +7,7 @@ import * as ImageManipulator from "expo-image-manipulator"
 import * as ImagePicker from "expo-image-picker"
 import type BottomSheet from "@gorhom/bottom-sheet"
 import type { Theme } from "../../lib/theme"
+import StandaloneRuntime from "../../../modules/standalone-runtime"
 import { useSpeech } from "../../lib/speech"
 import { useCatalog } from "../../stores/catalog"
 import { useTheme } from "../../stores/theme"
@@ -120,7 +121,18 @@ export function Composer({
 
   const speech = useSpeech(useCallback((text: string) => onChange((prev) => (prev ? `${prev} ${text}` : text)), [onChange]))
   useEffect(() => {
-    if (speech.error) Alert.alert(t("session.alerts.speechErrorTitle"), t("session.alerts.speechErrorMessage"))
+    if (!speech.error) return
+    const denied = speech.error === "not-allowed"
+    const missing = speech.error === "unavailable"
+    Alert.alert(
+      t("session.alerts.speechErrorTitle"),
+      denied ? t("session.alerts.speechDenied") : missing ? t("session.alerts.speechMissing") : t("session.alerts.speechErrorMessage"),
+      [
+        { text: t("common.cancel"), style: "cancel" },
+        ...(denied ? [{ text: t("nav.openSettings"), onPress: () => void Linking.openSettings() }] : []),
+        ...(missing ? [{ text: t("session.alerts.speechInstall"), onPress: () => void StandaloneRuntime?.installVoiceTyping() }] : []),
+      ],
+    )
   }, [speech.error, t])
 
   const commands = useMemo<SlashCommand[]>(

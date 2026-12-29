@@ -1,9 +1,11 @@
 import type { Theme } from "../../lib/theme"
 import { useTheme } from "../../stores/theme"
 import { useMemo, useCallback, useRef, useState } from "react"
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native"
+import { Keyboard, ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
-import BottomSheet, { BottomSheetBackdrop, BottomSheetFlatList, BottomSheetTextInput } from "@gorhom/bottom-sheet"
+import BottomSheet, { BottomSheetFlatList, BottomSheetTextInput } from "@gorhom/bottom-sheet"
+import { SheetBackdrop } from "./SheetBackdrop"
+import { useSheetClose } from "./useSheetClose"
 import { useTranslation } from "react-i18next"
 import type { Client, FileEntry } from "../../lib/sdk"
 import { parentOf, nameOf } from "../../lib/path-utils"
@@ -120,11 +122,13 @@ export function DirectoryBrowserSheet({
   // Reset to the starting directory when the sheet transitions from closed
   // to open (not on drags between snap points), and notify on full close.
   const wasOpen = useRef(false)
+  const { sheetKey, close } = useSheetClose(sheetRef)
   const handleSheetChange = useCallback(
     (index: number) => {
       if (index < 0) {
         wasOpen.current = false
         onDismiss?.()
+        if (Keyboard.isVisible()) close()
         return
       }
       if (wasOpen.current) return // snap-point change while already open
@@ -145,7 +149,7 @@ export function DirectoryBrowserSheet({
         setRoots([])
       }
     },
-    [enter, loadRoots, onDismiss],
+    [enter, loadRoots, onDismiss, close],
   )
 
   const goUp = useCallback(() => {
@@ -165,13 +169,16 @@ export function DirectoryBrowserSheet({
   const handleUseFolder = useCallback(() => {
     if (!browseDir) return
     onSelect(browseDir)
-    sheetRef.current?.close()
-  }, [browseDir, onSelect, sheetRef])
+    // A sheet that is replaced doesn't report closing.
+    wasOpen.current = false
+    close()
+  }, [browseDir, onSelect, close])
 
   const canGoUp = !!browseDir && !!parentOf(browseDir)
 
   return (
     <BottomSheet
+      key={sheetKey}
       ref={sheetRef}
       index={-1}
       snapPoints={["65%", "92%"]}
@@ -189,9 +196,7 @@ export function DirectoryBrowserSheet({
       android_keyboardInputMode="adjustResize"
       backgroundStyle={s.sheet}
       handleIndicatorStyle={{ backgroundColor: isDark ? theme.textWeak : theme.textWeaker }}
-      backdropComponent={(props) => (
-        <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} opacity={0.5} />
-      )}
+      backdropComponent={SheetBackdrop}
       onChange={handleSheetChange}
     >
       <View style={s.header}>

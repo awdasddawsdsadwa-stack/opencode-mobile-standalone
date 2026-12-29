@@ -194,6 +194,7 @@ class AssistantClient(private val base: String, password: String, private val di
         .replace(Regex("""https?://\S+"""), "a link")
         .replace(Regex("""(?m)^\s*([#>*-]+|\d+\.)\s+"""), "")
         .replace(Regex("[*`~|]"), "")
+        .replace(Regex("""\s*[→⇒➜]\s*"""), ", ")
         // Underscores mark emphasis around words, but belong to names like host_sdcard.
         .replace(Regex("""(?<!\w)_+|_+(?!\w)"""), "")
         .replace(Regex("""[ \t]*\n+[ \t]*"""), "\n").trim()

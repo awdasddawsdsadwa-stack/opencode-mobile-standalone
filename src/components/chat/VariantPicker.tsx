@@ -3,7 +3,8 @@ import type { Theme } from "../../lib/theme"
 import { useTheme } from "../../stores/theme"
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
-import BottomSheet, { BottomSheetBackdrop, BottomSheetFlatList } from "@gorhom/bottom-sheet"
+import BottomSheet, { BottomSheetFlatList } from "@gorhom/bottom-sheet"
+import { SheetBackdrop } from "./SheetBackdrop"
 import { useTranslation } from "react-i18next"
 
 interface VariantOption {
@@ -60,9 +61,7 @@ export function VariantPicker({ variants, selected, onSelect, sheetRef }: Props)
       enablePanDownToClose
       backgroundStyle={s.sheet}
       handleIndicatorStyle={{ backgroundColor: theme.textWeaker }}
-      backdropComponent={(props) => (
-        <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} opacity={0.5} />
-      )}
+      backdropComponent={SheetBackdrop}
     >
       <View style={s.header}>
         <Text style={[s.title]}>{t("chat.variantPicker.title")}</Text>

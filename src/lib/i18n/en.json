@@ -169,7 +169,10 @@
       "imageFailedTitle": "Image not attached",
       "imageFailedMessage": "One or more images could not be processed. Please try a different photo.",
       "speechErrorTitle": "Voice input failed",
-      "speechErrorMessage": "Could not use voice input. Check your microphone permission and try again."
+      "speechErrorMessage": "Could not use voice input. Check your microphone permission and try again.",
+      "speechDenied": "Allow the microphone for this app in Android's settings.",
+      "speechMissing": "This phone has no voice typing that works here. Google's is free in the Play Store.",
+      "speechInstall": "Install"
     }
   },
   "connection": {
@@ -270,7 +273,8 @@
     "connectionsTab": "Connections",
     "settingsTab": "Settings",
     "addConnectionTitle": "Add Connection",
-    "editConnectionTitle": "Edit Connection"
+    "editConnectionTitle": "Edit Connection",
+    "openSettings": "Open settings"
   },
   "connectionsList": {
     "activeBadge": "Active",
@@ -657,5 +661,15 @@
     "notAllowed": "Android may pause it when you switch apps",
     "maker": "Phone maker settings",
     "makerHint": "If it still stops, open this and look for Auto-start or Battery, then choose no restrictions"
+  },
+  "permissions": {
+    "title": "Allow a few things",
+    "notifications": "Notifications",
+    "notificationsWhy": "Know when a task is done or needs you",
+    "microphone": "Microphone",
+    "microphoneWhy": "Talk instead of typing",
+    "overlay": "Display over other apps",
+    "overlayWhy": "For the bar with Stop and the chat. Find OpenCode in the list and switch it on",
+    "done": "Done"
   }
 }

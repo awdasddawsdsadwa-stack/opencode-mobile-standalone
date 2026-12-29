@@ -1,7 +1,9 @@
 import { useState, useCallback, useRef, useEffect } from "react"
+import { Platform } from "react-native"
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition"
 import { deviceLocaleTags } from "./i18n/config"
-import { isBenignSpeechError } from "./speech-errors"
+import StandaloneRuntime from "../../modules/standalone-runtime"
+import { isBenignSpeechError, isServiceProblem, voiceAttempts, type VoiceAttempt } from "./speech-errors"
 
 interface SpeechState {
   listening: boolean
@@ -32,8 +34,38 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
     pending.current = ""
   })
 
+  // Voice services still to try, and whether the last one just failed.
+  const attempts = useRef<VoiceAttempt[]>([])
+  const failed = useRef(false)
+
+  const listen = () => {
+    const attempt = attempts.current.shift()
+    if (!attempt) return void askPhone()
+    failed.current = false
+    ExpoSpeechRecognitionModule.start({
+      // Another service gets its own language: the first may have failed over ours.
+      ...(attempt.service ? { androidRecognitionServicePackage: attempt.service } : { lang: deviceLocaleTags()[0] ?? "en-US" }),
+      interimResults: true,
+      continuous: attempt.continuous,
+    } as Parameters<typeof ExpoSpeechRecognitionModule.start>[0])
+  }
+
+  /** No service works from inside the app. The phone's own voice pop-up often still does. */
+  const askPhone = async () => {
+    mine.current = false
+    setListening(false)
+    if (!StandaloneRuntime) return setError("unavailable")
+    try {
+      const words = await StandaloneRuntime.dictate()
+      if (words?.trim()) onResult(words.trim())
+    } catch {
+      setError("unavailable")
+    }
+  }
+
   useSpeechRecognitionEvent("end", () => {
     if (!mine.current) return
+    if (failed.current) return listen()
     mine.current = false
     setListening(false)
     // Deliver final transcript
@@ -60,23 +92,29 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
       setListening(false)
       return
     }
-    setError(event.message || event.error)
+    if (isServiceProblem(event.error) && !pending.current) {
+      failed.current = true
+      return
+    }
+    if (event.error === "speech-timeout") return setListening(false)
+    setError(event.error)
     setListening(false)
   })
 
   const start = useCallback(async () => {
     const result = await ExpoSpeechRecognitionModule.requestPermissionsAsync()
     if (!result.granted) {
-      setError("Microphone permission denied")
+      setError("not-allowed")
       return
     }
+    setError(null)
+    setTranscript("")
+    // The service can take seconds to report that it started. Show the tap right away.
+    setListening(true)
     mine.current = true
-    ExpoSpeechRecognitionModule.start({
-      lang: deviceLocaleTags()[0] ?? "en-US",
-      interimResults: true,
-      continuous: true,
-    })
-  }, [])
+    attempts.current = voiceAttempts(Platform.OS === "android" ? ExpoSpeechRecognitionModule.getSpeechRecognitionServices() : [])
+    listen()
+  }, [onResult])
 
   const stop = useCallback(() => {
     ExpoSpeechRecognitionModule.stop()
@@ -84,6 +122,8 @@ export function useSpeech(onResult: (text: string) => void): SpeechState & Speec
 
   const cancel = useCallback(() => {
     pending.current = ""
+    attempts.current = []
+    failed.current = false
     ExpoSpeechRecognitionModule.abort()
     setListening(false)
     setTranscript("")

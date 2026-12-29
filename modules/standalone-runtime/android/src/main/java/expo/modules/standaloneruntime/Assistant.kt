@@ -228,28 +228,56 @@ object Assistant {
     val notices = app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
     if (!notices.areNotificationsEnabled()) return "Allow notifications for this app first. On some screens that is the only place Android lets the Stop button show."
     if (Settings.canDrawOverlays(app)) return null
-    val res = runCatching { ShellHelper.exec(OpenCodeServerService.bridgeToken(app), "appops set ${app.packageName} SYSTEM_ALERT_WINDOW allow", 20) }
+    // Works whether the tools run in the helper or in the app. Some makers ignore it without a word.
+    runCatching { AdbShellManager.exec("appops set ${app.packageName} SYSTEM_ALERT_WINDOW allow", 20) }
+      .onSuccess { if (it.exitCode != 0) OpenCodeServerService.appendLog("[phone] Overlay not allowed by the shell: ${DeviceTools.formatResult(it).trim().take(300)}") }
+      .onFailure { OpenCodeServerService.appendLog("[phone] Overlay not allowed by the shell: ${it.message}") }
     // The setting takes a moment to reach this process.
     repeat(10) { if (Settings.canDrawOverlays(app)) return null; Thread.sleep(100) }
-    return "Android didn't allow drawing over other apps. ${res.getOrNull()?.let { DeviceTools.formatResult(it).trim() }.orEmpty()}"
+    openOverlaySettings(app)
+    return "Your phone wants you to allow this yourself. On the page that just opened, turn on “Display over other apps” for OpenCode, then come back and try again. " +
+      "If the switch is greyed out, open the app's info page, tap the three dots and choose “Allow restricted settings”."
   }
+
+  /** Android's own switch. Newer versions show the list of apps, not this app's page. */
+  fun openOverlaySettings(app: Context): Boolean = listOf(
+    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${app.packageName}")),
+    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${app.packageName}")),
+  ).any { runCatching { app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
 
   // --- Voice ---
 
-  fun say(context: Context, text: String) {
+  /** The last things said out loud, to tell the user's voice from our own. */
+  @Volatile var spoken = ""
+    private set
+  private val waiting = mutableListOf<String>()
+
+  /** Main thread only. */
+  val speaking get() = waiting.isNotEmpty() || voiceReady && runCatching { voice?.isSpeaking }.getOrNull() == true
+
+  /** [after] waits for what is being said now, instead of replacing it. */
+  fun say(context: Context, text: String, after: Boolean = false) {
     if (text.isBlank()) return
     main.post {
-      if (voiceReady) { voice?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply"); return@post }
+      spoken = "$spoken $text".takeLast(1_500)
+      if (voiceReady) { voice?.speak(text, if (after) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, "reply"); return@post }
+      if (!after) waiting.clear()
+      waiting.add(text)
       if (voice != null) return@post
-      voice = TextToSpeech(context.applicationContext) { status ->
+      // Without a speech engine this fails before the constructor returns.
+      var failed = false
+      val made = TextToSpeech(context.applicationContext) { status ->
         voiceReady = status == TextToSpeech.SUCCESS
-        if (voiceReady) voice?.apply { language = Locale.getDefault(); speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply") } else voice = null
+        if (voiceReady) voice?.apply { language = Locale.getDefault(); waiting.forEach { speak(it, TextToSpeech.QUEUE_ADD, null, "reply") } } else { failed = true; voice = null }
+        waiting.clear()
       }
+      if (failed) runCatching { made.shutdown() } else voice = made
     }
   }
 
   fun hush() {
-    main.post { runCatching { voice?.stop() } }
+    main.post { waiting.clear(); runCatching { voice?.stop() } }
   }
 
   private const val FOLLOW_UP_MS = 10 * 60_000L

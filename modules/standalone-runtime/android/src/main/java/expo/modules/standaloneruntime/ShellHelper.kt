@@ -21,7 +21,7 @@ import kotlin.system.exitProcess
  */
 object ShellHelper {
   const val TOKEN_ENV = "OPENCODE_BRIDGE_TOKEN"
-  private const val LOG = "/data/local/tmp/opencode-helper.log"
+  const val LOG = "/data/local/tmp/opencode-helper.log"
 
   // --- The helper process ---
 

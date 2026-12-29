@@ -3,7 +3,9 @@ import { useTheme } from "../../stores/theme"
 import { useState, useCallback, useMemo, useRef } from "react"
 import { Keyboard, View, Text, TouchableOpacity, StyleSheet } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
-import BottomSheet, { BottomSheetBackdrop, BottomSheetSectionList, BottomSheetTextInput } from "@gorhom/bottom-sheet"
+import BottomSheet, { BottomSheetSectionList, BottomSheetTextInput } from "@gorhom/bottom-sheet"
+import { SheetBackdrop } from "./SheetBackdrop"
+import { useSheetClose } from "./useSheetClose"
 import { useTranslation } from "react-i18next"
 
 interface ModelItem {
@@ -73,18 +75,19 @@ export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) 
     return result
   }, [providers, search, selected])
 
+  const { sheetKey, close } = useSheetClose(sheetRef)
   const handleSelect = useCallback(
     (providerID: string, modelID: string) => {
       onSelect(providerID, modelID)
       setSearch("")
-      Keyboard.dismiss()
-      sheetRef.current?.close()
+      close()
     },
-    [onSelect, sheetRef],
+    [onSelect, close],
   )
 
   return (
     <BottomSheet
+      key={sheetKey}
       ref={sheetRef}
       index={-1}
       snapPoints={["60%", "90%"]}
@@ -97,11 +100,12 @@ export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) 
       android_keyboardInputMode="adjustResize"
       backgroundStyle={s.sheet}
       handleIndicatorStyle={{ backgroundColor: theme.textWeaker }}
-      backdropComponent={(props) => (
-        <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} opacity={0.5} />
-      )}
+      backdropComponent={SheetBackdrop}
       onChange={(idx) => {
-        if (idx === -1) setSearch("")
+        if (idx !== -1) return
+        setSearch("")
+        // Closed by a tap beside it, with the keyboard still up.
+        if (Keyboard.isVisible()) close()
       }}
     >
       <View style={s.header}>

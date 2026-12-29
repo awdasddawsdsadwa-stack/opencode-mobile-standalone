@@ -204,7 +204,8 @@ object AdbShellManager : DeviceShell {
         }
         Thread.sleep(500)
       }
-      OpenCodeServerService.appendLog("[phone] The helper did not start; tools stay inside the app and may pause with it")
+      val why = runCatching { adbExec("tail -n 12 ${ShellHelper.LOG}", 10).let { DeviceTools.formatResult(it).trim() } }.getOrNull().orEmpty()
+      OpenCodeServerService.appendLog("[phone] The helper did not start; tools stay inside the app, and phone control is unavailable. $why")
     }
   }
 

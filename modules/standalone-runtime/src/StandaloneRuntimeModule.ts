@@ -112,6 +112,13 @@ export interface PhoneControlStatus {
   isDefaultAssistant: boolean
 }
 
+/** What Android has to allow for voice, alerts and the bar over other apps. */
+export interface PermissionStatus {
+  notifications: boolean
+  microphone: boolean
+  overlay: boolean
+}
+
 /** What the assistant panel and native notifications need to know while this app isn't running. */
 export interface AssistantOptions {
   model?: { providerID: string; modelID: string; variant?: string }
@@ -168,6 +175,13 @@ interface StandaloneRuntimeNative {
   /** Call before a chat sends something, since it may use the phone. JSON of session, directory, agent and model. */
   preparePhoneControl(json: string): Promise<boolean>
   forgetPhoneVision(): Promise<PhoneControlStatus>
+  getPermissions(): Promise<PermissionStatus>
+  /** Android's page for "Display over other apps". */
+  openOverlaySettings(): Promise<boolean>
+  /** The phone's own voice pop-up. Null when closed without a word, rejects when the phone has none. */
+  dictate(): Promise<string | null>
+  /** The store page of Google's voice typing. */
+  installVoiceTyping(): Promise<boolean>
   openAssistant(listen: boolean): Promise<void>
   /** False when Android's settings page was opened for the user to choose. */
   makeDefaultAssistant(): Promise<boolean>

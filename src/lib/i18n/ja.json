@@ -169,7 +169,10 @@
       "imageFailedTitle": "画像を添付できませんでした",
       "imageFailedMessage": "処理できなかった画像があります。別の写真をお試しください。",
       "speechErrorTitle": "音声入力に失敗しました",
-      "speechErrorMessage": "音声入力を使用できませんでした。マイクの権限を確認して、もう一度お試しください。"
+      "speechErrorMessage": "音声入力を使用できませんでした。マイクの権限を確認して、もう一度お試しください。",
+      "speechDenied": "Android の設定で、このアプリのマイクを許可してください。",
+      "speechMissing": "この端末で使える音声入力がありません。Google の音声入力は Play ストアから無料で入手できます。",
+      "speechInstall": "インストール"
     }
   },
   "connection": {
@@ -270,7 +273,8 @@
     "connectionsTab": "接続",
     "settingsTab": "設定",
     "addConnectionTitle": "接続を追加",
-    "editConnectionTitle": "接続を編集"
+    "editConnectionTitle": "接続を編集",
+    "openSettings": "設定を開く"
   },
   "connectionsList": {
     "activeBadge": "使用中",
@@ -657,5 +661,15 @@
     "notAllowed": "アプリを切り替えると一時停止することがあります",
     "maker": "端末メーカーの設定",
     "makerHint": "それでも停止する場合は、自動起動やバッテリーの項目で制限なしを選んでください"
+  },
+  "permissions": {
+    "title": "いくつか許可してください",
+    "notifications": "通知",
+    "notificationsWhy": "作業の完了や確認が必要なときにお知らせ",
+    "microphone": "マイク",
+    "microphoneWhy": "入力の代わりに話す",
+    "overlay": "他のアプリの上に表示",
+    "overlayWhy": "停止ボタンとチャットのバーに必要です。一覧から OpenCode を選んでオンにしてください",
+    "done": "完了"
   }
 }

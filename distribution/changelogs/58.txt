@@ -1,0 +1,10 @@
+v0.5.1
+
+Hands-free talking
+- Tap the microphone on the floating chat button and just talk. It stays on, answers when you pause, and can use your phone.
+- Cut in while it speaks. Say "stop" to stop the task, or "stop listening" to turn the microphone off.
+- Drag the chat button wherever you like.
+
+Fixes
+- The app asks for its permissions when it opens, including "Display over other apps", which some phones only let you allow yourself.
+- Voice typing tries every voice service on the phone instead of only the default.

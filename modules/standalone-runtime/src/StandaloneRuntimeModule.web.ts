@@ -9,6 +9,7 @@ import type {
   DevToolsStatus,
   PhoneControlStatus,
   PhoneMode,
+  PermissionStatus,
 } from "./StandaloneRuntimeModule"
 
 const unavailable = async (): Promise<never> => {
@@ -83,6 +84,10 @@ export default {
   setAssistantOptions: async () => {},
   preparePhoneControl: async () => false,
   forgetPhoneVision: unavailable as unknown as () => Promise<PhoneControlStatus>,
+  getPermissions: async (): Promise<PermissionStatus> => ({ notifications: true, microphone: true, overlay: true }),
+  openOverlaySettings: async () => false,
+  dictate: unavailable as unknown as () => Promise<string | null>,
+  installVoiceTyping: async () => false,
   openAssistant: async () => {},
   makeDefaultAssistant: async () => false,
   addAssistantTile: async () => false,

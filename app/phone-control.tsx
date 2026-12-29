@@ -17,7 +17,8 @@ const MODES: Array<{ value: PhoneMode; title: string; subtitle: string; icon: Ic
   { value: "off", title: "Off", subtitle: "No chat can use the phone", icon: "close-circle-outline" },
 ]
 
-const reason = (err: unknown) => (err instanceof Error ? err.message : String(err))
+/** The sentence meant for people, without the technical wrapping native errors arrive in. */
+const reason = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/^[\s\S]*Caused by: [\w.$]*(?:Exception|Error): /, "")
 
 /** Let the assistant use the phone by looking and touching, and set up the ways to call it. */
 export default function PhoneControlScreen() {

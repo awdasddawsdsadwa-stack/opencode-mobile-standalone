@@ -13,6 +13,7 @@ import { I18nextProvider, useTranslation } from "react-i18next"
 import i18n from "../src/lib/i18n/config"
 import { useAuth } from "../src/stores/auth"
 import { useConnections } from "../src/stores/connections"
+import { StartupPermissions } from "../src/components/StartupPermissions"
 import { startAssistantSync } from "../src/stores/assistant"
 import { useStandalone } from "../src/stores/standalone"
 import SetupScreen from "./setup"
@@ -297,6 +298,7 @@ function RootLayout() {
               />
             </Stack>
             </Drawer>
+            <StartupPermissions />
             </PortalProvider>
             )}
               <StatusBar style={isDark ? "light" : "dark"} />

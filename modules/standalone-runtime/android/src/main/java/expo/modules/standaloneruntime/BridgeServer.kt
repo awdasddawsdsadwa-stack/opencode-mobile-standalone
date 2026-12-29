@@ -22,7 +22,7 @@ class BridgeServer(
   private val onShutdown: (() -> Unit)? = null,
   private val control: ControlState = ControlState(),
   /** Null in the app: only the helper may touch the screen. */
-  screen: PhoneScreen? = null,
+  private val screen: PhoneScreen? = null,
   ownPackage: String = "",
   showBar: () -> Unit = {},
   showRequest: () -> Unit = {},
@@ -93,7 +93,11 @@ class BridgeServer(
   }
 
   /** The app's side of phone control: settings, the bar checking in, Stop, and answers. */
-  private fun steer(body: String): JSONObject {
+  private fun steer(body: String): JSONObject =
+    // The app answers here too while there is no helper, but can't touch the screen.
+    steered(body).put("helper", screen != null)
+
+  private fun steered(body: String): JSONObject {
     val c = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
     c.optJSONObject("set")?.let { control.configure(it) }
     c.optJSONObject("engine")?.let { onEngine(it.getInt("port"), it.getString("password")) }

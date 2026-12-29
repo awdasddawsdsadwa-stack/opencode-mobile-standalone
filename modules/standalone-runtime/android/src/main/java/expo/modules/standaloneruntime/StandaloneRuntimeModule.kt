@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -18,6 +19,8 @@ class StandaloneRuntimeModule : Module() {
   private fun ctx(): Context =
     appContext.reactContext ?: throw IllegalStateException("React context unavailable")
 
+  private var dictation: Promise? = null
+
   private fun isDefaultAssistant(app: Context) =
     Build.VERSION.SDK_INT >= 29 && (app.getSystemService(Context.ROLE_SERVICE) as android.app.role.RoleManager).isRoleHeld(ASSISTANT_ROLE)
 
@@ -26,14 +29,15 @@ class StandaloneRuntimeModule : Module() {
     val saved = AssistantConfig.read(app)
     val mode = AssistantConfig.phoneMode(saved)
     val live = Assistant.control(app, JSONObject().put("set", AssistantConfig.controlSettings(saved).put("model", AssistantConfig.modelKey(saved))))
+    val helper = live?.optBoolean("helper") == true
     return mapOf(
       "mode" to mode,
       "unattended" to saved.optBoolean("unattended"),
       "skipApprovals" to saved.optBoolean("skipApprovals"),
       // The helper keeps its own copy, which it loses if the phone's temporary folder is cleared.
       // While it still has to ask, being allowed to draw the bar is part of the question.
-      "ready" to (live != null && mode != ControlState.OFF && (mode == ControlState.ASK || Settings.canDrawOverlays(app))),
-      "helper" to (live != null),
+      "ready" to (helper && mode != ControlState.OFF && (mode == ControlState.ASK || Settings.canDrawOverlays(app))),
+      "helper" to helper,
       "vision" to live?.opt("vision")?.takeIf { it is Boolean },
       "speak" to saved.optBoolean("speak", true),
       "isDefaultAssistant" to isDefaultAssistant(app),
@@ -140,7 +144,7 @@ class StandaloneRuntimeModule : Module() {
           Assistant.prepareBar(app)?.let { throw IllegalStateException(it) }
         }
         val reply = Assistant.control(app, JSONObject().put("do", if (mode == ControlState.OFF) "stop" else "resume").put("set", JSONObject().put("mode", mode)))
-        check(mode != ControlState.ALWAYS || reply != null) { "Phone access is still starting. Try again in a few seconds." }
+        check(mode != ControlState.ALWAYS || reply?.optBoolean("helper") == true) { "Phone access is still starting. Wait a few seconds and try again. If this stays, turn phone access off and on." }
         AssistantConfig.update(app) { it.put("phoneMode", mode) }
         phoneControl()
       }
@@ -314,6 +318,43 @@ class StandaloneRuntimeModule : Module() {
 
     AsyncFunction("enableUsbDebugging") Coroutine { ->
       withContext(Dispatchers.IO) { AdbShellManager.enableUsbDebugging() }
+    }
+
+    // --- What Android has to allow ---
+
+    AsyncFunction("getPermissions") {
+      val app = ctx()
+      mapOf(
+        "notifications" to (app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).areNotificationsEnabled(),
+        "microphone" to (app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED),
+        "overlay" to Settings.canDrawOverlays(app),
+      )
+    }
+
+    AsyncFunction("openOverlaySettings") {
+      Assistant.openOverlaySettings(ctx())
+    }
+
+    /** The phone's own voice pop-up, for when no voice service works from inside the app. Null when closed without a word. */
+    AsyncFunction("dictate") { promise: Promise ->
+      dictation?.resolve(null)
+      dictation = promise
+      val shown = runCatching { appContext.currentActivity!!.startActivityForResult(VoiceTyping.dialog(), VoiceTyping.REQUEST) }
+      if (shown.isFailure) {
+        dictation = null
+        promise.reject("NO_VOICE", "This phone has no voice typing", shown.exceptionOrNull())
+      }
+    }
+
+    OnActivityResult { _, (requestCode, _, data) ->
+      if (requestCode == VoiceTyping.REQUEST) {
+        dictation?.resolve(VoiceTyping.words(data))
+        dictation = null
+      }
+    }
+
+    AsyncFunction("installVoiceTyping") {
+      VoiceTyping.install(ctx())
     }
 
     // --- Running in the background ---

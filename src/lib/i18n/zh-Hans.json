@@ -169,7 +169,10 @@
       "imageFailedTitle": "图片未添加",
       "imageFailedMessage": "一张或多张图片无法处理。请尝试其他照片。",
       "speechErrorTitle": "语音输入失败",
-      "speechErrorMessage": "无法使用语音输入。请检查麦克风权限后重试。"
+      "speechErrorMessage": "无法使用语音输入。请检查麦克风权限后重试。",
+      "speechDenied": "请在 Android 设置中允许此应用使用麦克风。",
+      "speechMissing": "此手机没有可用的语音输入。可在 Play 商店免费安装 Google 语音输入。",
+      "speechInstall": "安装"
     }
   },
   "connection": {
@@ -270,7 +273,8 @@
     "connectionsTab": "连接",
     "settingsTab": "设置",
     "addConnectionTitle": "添加连接",
-    "editConnectionTitle": "编辑连接"
+    "editConnectionTitle": "编辑连接",
+    "openSettings": "打开设置"
   },
   "connectionsList": {
     "activeBadge": "当前使用",
@@ -657,5 +661,15 @@
     "notAllowed": "切换应用时可能会被暂停",
     "maker": "手机厂商设置",
     "makerHint": "如果仍然停止，请在此找到自启动或电池选项并设为无限制"
+  },
+  "permissions": {
+    "title": "请允许以下权限",
+    "notifications": "通知",
+    "notificationsWhy": "任务完成或需要你时提醒",
+    "microphone": "麦克风",
+    "microphoneWhy": "用说话代替打字",
+    "overlay": "显示在其他应用上层",
+    "overlayWhy": "用于带停止按钮和聊天的悬浮条。请在列表中找到 OpenCode 并打开",
+    "done": "完成"
   }
 }

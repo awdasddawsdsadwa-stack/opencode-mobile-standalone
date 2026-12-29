@@ -46,6 +46,8 @@ class AssistantActivity : Activity() {
   private lateinit var fix: TextView
   private var recognizer: SpeechRecognizer? = null
   private var listening = false
+  private var voices: List<android.content.ComponentName?> = emptyList()
+  private var voiceAt = 0
   private var byVoice = false
   private var askedForMic = false
 
@@ -54,6 +56,7 @@ class AssistantActivity : Activity() {
     private set
   private val main = Handler(Looper.getMainLooper())
   private val work = Executors.newSingleThreadExecutor()
+  private val holding = Runnable { hold() }
   private val onState: (Assistant.State) -> Unit = ::render
 
   override fun onCreate(saved: Bundle?) {
@@ -107,14 +110,14 @@ class AssistantActivity : Activity() {
 
   /** Repeated while the panel is open; the helper goes on by itself soon after it stops. */
   private fun hold() {
-    main.removeCallbacksAndMessages(null)
+    main.removeCallbacks(holding)
     if (!pinned || isFinishing) return
     work.execute { Assistant.control(applicationContext, JSONObject().put("do", "pause")) }
-    main.postDelayed(::hold, 1_500)
+    main.postDelayed(holding, 1_500)
   }
 
   private fun release() {
-    main.removeCallbacksAndMessages(null)
+    main.removeCallbacks(holding)
     if (!pinned) return
     pinned = false
     work.execute { Assistant.control(applicationContext, JSONObject().put("do", "unpause")) }
@@ -309,12 +312,16 @@ class AssistantActivity : Activity() {
       askedForMic = true
       return
     }
-    if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-      say("This phone has no voice typing. You can type instead")
-      return
-    }
     Assistant.hush()
-    val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { recognizer = it; it.setRecognitionListener(ears) }
+    if (voices.isEmpty()) voices = VoiceTyping.services(this)
+    hear()
+  }
+
+  /** Listen with the current voice service, or with the phone's own pop-up once none are left. */
+  private fun hear() {
+    recognizer?.destroy()
+    recognizer = null
+    if (voiceAt >= voices.size) return askPhone()
     listening = true
     byVoice = true
     request.text = ""
@@ -322,11 +329,39 @@ class AssistantActivity : Activity() {
     talkBox.visibility = View.GONE
     status.text = "Listening…"
     refresh()
-    r.startListening(
-      Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true),
-    )
+    val service = voices[voiceAt]
+    val started = runCatching {
+      val r = if (service == null) SpeechRecognizer.createSpeechRecognizer(this) else SpeechRecognizer.createSpeechRecognizer(this, service)
+      recognizer = r
+      r.setRecognitionListener(ears)
+      r.startListening(VoiceTyping.dialog().putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
+    }
+    if (started.isFailure) nextVoice()
+  }
+
+  private fun nextVoice() {
+    voiceAt++
+    // The one that failed is still telling us so; let it finish first.
+    main.post { if (!isFinishing) hear() }
+  }
+
+  private fun askPhone() {
+    listening = false
+    voiceAt = 0
+    render(Assistant.state)
+    if (runCatching { startActivityForResult(VoiceTyping.dialog(), VoiceTyping.REQUEST) }.isSuccess) return
+    say("This phone has no voice typing. Install Google's from the Play Store, or type instead")
+    fix.text = "Install voice typing"
+    fix.setOnClickListener { VoiceTyping.install(this); finish() }
+    fix.visibility = View.VISIBLE
+  }
+
+  override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+    super.onActivityResult(code, result, data)
+    if (code != VoiceTyping.REQUEST) return
+    val words = VoiceTyping.words(data) ?: return
+    Assistant.send(this, words, aloud = true)
+    sent()
   }
 
   private fun say(message: String) {
@@ -369,6 +404,7 @@ class AssistantActivity : Activity() {
 
     override fun onError(error: Int) {
       if (!listening) return
+      if (VoiceTyping.isServiceProblem(error) && request.text.isEmpty()) return nextVoice()
       stopListening()
       say(
         when (error) {

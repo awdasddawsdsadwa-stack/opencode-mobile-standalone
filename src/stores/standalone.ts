@@ -36,6 +36,8 @@ interface StandalonePrefs {
   setupCompleted: boolean
   /** The user answered the background prompt on the home screen. */
   backgroundAsked: boolean
+  /** The start-up card with Android's permissions was answered. */
+  permissionsAsked: boolean
   serverPassword: string
 }
 
@@ -49,6 +51,7 @@ const DEFAULT_PREFS: StandalonePrefs = {
   infiniteCustomProxies: "",
   setupCompleted: false,
   backgroundAsked: false,
+  permissionsAsked: false,
   serverPassword: "",
 }
 

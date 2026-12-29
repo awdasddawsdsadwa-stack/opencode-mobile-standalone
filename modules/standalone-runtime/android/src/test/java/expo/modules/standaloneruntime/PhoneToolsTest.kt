@@ -582,4 +582,13 @@ class PhoneToolsTest {
     val v1 = JSONArray("""[{"info":{"role":"user"},"parts":[{"type":"text","text":"Hi"}]},{"info":{"role":"assistant"},"parts":[{"type":"text","text":"Hello"}]}]""")
     assertEquals(listOf(AssistantClient.Turn(true, "Hi"), AssistantClient.Turn(false, "Hello")), AssistantClient.turnsV1(v1))
   }
+
+  @Test fun everyVoiceServiceGetsATry() {
+    val all = listOf("com.maker.voice", "com.google.android.tts", "com.google.android.googlequicksearchbox")
+    assertEquals(listOf(null, all[2], all[1], all[0]), VoiceTyping.order(true, all) { it })
+    assertEquals("no default set", listOf(all[2], all[1], all[0]), VoiceTyping.order(false, all) { it })
+    assertEquals(emptyList<String?>(), VoiceTyping.order(false, emptyList<String>()) { it })
+    assertFalse("silence is not a broken service", VoiceTyping.isServiceProblem(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
+    assertTrue(VoiceTyping.isServiceProblem(android.speech.SpeechRecognizer.ERROR_CLIENT))
+  }
 }
