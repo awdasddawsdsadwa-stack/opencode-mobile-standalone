@@ -48,6 +48,37 @@ export interface AdbStatus {
   lastError: string | null
 }
 
+export interface EgressInfo {
+  isCellular: boolean
+  deviceShellConnected: boolean
+  warpReachable: boolean
+  warpProxy: string | null
+  warpExitIp: string | null
+  warpLatencyMs: number | null
+}
+
+export interface AirplaneCycleResult {
+  ok: boolean
+  oldIp: string | null
+  newIp: string | null
+  changed: boolean
+  error: string | null
+}
+
+export interface WarpRestartResult {
+  ok: boolean
+  exitIp: string | null
+  error: string | null
+}
+
+export interface ProxyProbeResult {
+  proxy: string | null
+  exitIp: string | null
+  latencyMs: number | null
+  testedCount: number
+  failedProxies: string[]
+}
+
 export interface ShellExecResult {
   exitCode: number
   stdout: string
@@ -208,6 +239,11 @@ interface StandaloneRuntimeNative {
   startTerminalSession(useAdb: boolean, workDir: string): Promise<string>
   sendTerminalInput(sessionId: string, data: string): Promise<boolean>
   stopTerminalSession(sessionId: string): Promise<boolean>
+  getDirectExitIp(timeoutMs: number): Promise<string | null>
+  findWorkingProxy(candidates: string[], excludedIps: string[], timeoutMs: number): Promise<ProxyProbeResult>
+  getEgressInfo(warpProxyUrl: string): Promise<EgressInfo>
+  cycleAirplaneMode(oldIp: string | null): Promise<AirplaneCycleResult>
+  restartWarpApp(): Promise<WarpRestartResult>
   addListener?: (eventName: string, listener: (event: any) => void) => { remove: () => void }
 }
 

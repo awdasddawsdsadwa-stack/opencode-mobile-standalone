@@ -25,15 +25,20 @@ export default function EngineScreen() {
   const background = useStandalone((s) => s.backgroundAllowed)
   const useAdb = useStandalone((s) => s.useAdbForServer)
   const proxy = useStandalone((s) => s.infiniteActiveProxy)
+  const proxyIp = useStandalone((s) => s.infiniteExitIp)
+  const proxyLatency = useStandalone((s) => s.infiniteLatencyMs)
+  const egressMode = useStandalone((s) => s.infiniteMode)
+  const warpProxyUrl = useStandalone((s) => s.infiniteWarpProxyUrl)
   const infinite = useStandalone((s) => s.infiniteEnabled)
   const proxyList = useStandalone((s) => s.infiniteProxyListUrl)
   const customProxies = useStandalone((s) => s.infiniteCustomProxies)
   const lastProxyEvent = useStandalone((s) => s.infiniteLastEvent)
-  const { refreshStatus, updatePrefs, startServer, stopServer, rotateProxyAndRestart } = useStandalone.getState()
+  const { refreshStatus, updatePrefs, startServer, stopServer, rotateProxyAndRestart, restartWarpApp } = useStandalone.getState()
 
   const [advanced, setAdvanced] = useState(false)
   const [portText, setPortText] = useState(String(port))
   const [listText, setListText] = useState(proxyList)
+  const [warpText, setWarpText] = useState(warpProxyUrl)
   const [customText, setCustomText] = useState(customProxies)
 
   useEffect(() => {
@@ -128,19 +133,35 @@ export default function EngineScreen() {
             </View>
           </View>
           <Section title="Proxy" footer="Sends all model traffic through proxies from the list below when a provider reports a usage limit. Public proxies are run by strangers, and avoiding limits can break a provider's terms.">
-            <ToggleRow title="Switch proxy on usage limits" subtitle={proxy ? `Using ${proxy}` : "Direct connection"} value={infinite} onChange={(value) => void updatePrefs({ infiniteEnabled: value })} />
+            <ToggleRow title="Switch proxy on usage limits" subtitle={proxy ? `Using ${proxy}${proxyLatency != null ? ` · ${proxyLatency}ms` : ""}${proxyIp ? ` · IP ${proxyIp}` : ""}` : "Direct connection"} value={infinite} onChange={(value) => void updatePrefs({ infiniteEnabled: value })} />
           </Section>
           {infinite || proxy ? (
             <>
+              <View style={styles.inline}>
+                {(["auto", "warp", "airplane", "proxy"] as const).map((m) => (
+                  <View key={m} style={styles.grow}>
+                    <Button
+                      title={m === "auto" ? "Auto" : m === "warp" ? "WARP" : m === "airplane" ? "Data" : "Proxy"}
+                      kind={egressMode === m ? "primary" : "secondary"}
+                      onPress={() => void updatePrefs({ infiniteMode: m })}
+                    />
+                  </View>
+                ))}
+              </View>
+              <Field label="Local WARP proxy URL" value={warpText} onChangeText={setWarpText} />
               <Field label="Proxy list address" value={listText} onChangeText={setListText} />
               <Field label="Your own proxies, one per line" value={customText} onChangeText={setCustomText} multiline />
               {lastProxyEvent ? <Notice kind="info">{lastProxyEvent}</Notice> : null}
               <View style={styles.inline}>
                 <View style={styles.grow}>
-                  <Button title="Save" onPress={() => void updatePrefs({ infiniteProxyListUrl: listText.trim(), infiniteCustomProxies: customText })} />
+                  <Button title="Save" onPress={() => void updatePrefs({ infiniteWarpProxyUrl: warpText.trim(), infiniteProxyListUrl: listText.trim(), infiniteCustomProxies: customText })} />
                 </View>
                 <View style={styles.grow}>
-                  {proxy ? <Button title="Go direct" disabled={working} onPress={() => void startServer(null)} /> : <Button title="Switch now" disabled={working} onPress={() => void rotateProxyAndRestart()} />}
+                  <Button title="Restart WARP" disabled={working} onPress={() => void restartWarpApp()} />
+                </View>
+                <View style={styles.grow}>
+                  {proxy ? <Button title="Go direct" disabled={working} onPress={() => void startServer(null)} /> : null}
+                  <Button title={working ? "Testing..." : "Switch now"} disabled={working} onPress={() => void rotateProxyAndRestart()} />
                 </View>
               </View>
             </>

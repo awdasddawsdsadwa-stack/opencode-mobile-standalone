@@ -14,6 +14,20 @@ import StandaloneRuntime, {
 } from "../../modules/standalone-runtime"
 import type { ServerApi } from "../lib/api-detect"
 import { DEFAULT_PROXY_LIST_URL, fetchProxyCandidates } from "../lib/infinite"
+
+const DEAD_PROXY_TTL_MS = 10 * 60 * 1000
+const deadProxies = new Map<string, number>()
+const exhaustedExitIps = new Set<string>()
+let directExitIpCache: string | null = null
+
+function pruneDeadProxies() {
+  const now = Date.now()
+  for (const [proxy, expiresAt] of deadProxies.entries()) {
+    if (expiresAt <= now) deadProxies.delete(proxy)
+  }
+  if (exhaustedExitIps.size > 50) exhaustedExitIps.clear()
+}
+
 import { probeServer } from "../lib/sdk"
 import { BUILT_IN_ID, useConnections } from "./connections"
 
@@ -22,6 +36,8 @@ export const STANDALONE_CONNECTION_URL = "http://127.0.0.1:4096"
 
 /** What the user needs to know about the engine on this phone. */
 export type EngineState = "unavailable" | "starting" | "ready" | "stopped" | "failed"
+
+export type EgressMode = "auto" | "warp" | "airplane" | "proxy"
 
 interface StandalonePrefs {
   port: number
@@ -33,6 +49,8 @@ interface StandalonePrefs {
   infiniteEnabled: boolean
   infiniteProxyListUrl: string
   infiniteCustomProxies: string
+  infiniteMode: EgressMode
+  infiniteWarpProxyUrl: string
   setupCompleted: boolean
   /** The user answered the background prompt on the home screen. */
   backgroundAsked: boolean
@@ -49,6 +67,8 @@ const DEFAULT_PREFS: StandalonePrefs = {
   infiniteEnabled: false,
   infiniteProxyListUrl: DEFAULT_PROXY_LIST_URL,
   infiniteCustomProxies: "",
+  infiniteMode: "auto",
+  infiniteWarpProxyUrl: "http://127.0.0.1:40000",
   setupCompleted: false,
   backgroundAsked: false,
   permissionsAsked: false,
@@ -69,6 +89,8 @@ interface StandaloneState extends StandalonePrefs {
   adbDiscovery: AdbDiscoveryState
   adbStatus: AdbStatus
   infiniteActiveProxy: string | null
+  infiniteExitIp: string | null
+  infiniteLatencyMs: number | null
   infiniteRotationsCount: number
   infiniteLastEvent: string | null
   mcps: McpConfigItem[]
@@ -85,6 +107,7 @@ interface StandaloneState extends StandalonePrefs {
   startServer: (proxyUrl?: string | null) => Promise<LocalServerStatus | null>
   stopServer: () => Promise<void>
   rotateProxyAndRestart: () => Promise<string | null>
+  restartWarpApp: () => Promise<boolean>
   loadWorkspaces: () => Promise<void>
   /** Create a project folder and return its path. */
   createProject: (name: string, shared: boolean) => Promise<string>
@@ -200,6 +223,8 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
   adbDiscovery: { running: false, pairDevices: [], connectDevices: [] },
   adbStatus: { connected: false, host: null, port: null, uid: null, lastError: null },
   infiniteActiveProxy: null,
+  infiniteExitIp: null,
+  infiniteLatencyMs: null,
   infiniteRotationsCount: 0,
   infiniteLastEvent: null,
   mcps: [],
@@ -269,7 +294,7 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
   startServer: async (proxyUrl = null) => {
     if (!StandaloneRuntime) return null
     await startup
-    set({ busy: true, infiniteActiveProxy: proxyUrl })
+    set({ busy: true, infiniteActiveProxy: proxyUrl, ...(proxyUrl ? {} : { infiniteExitIp: null, infiniteLatencyMs: null }) })
     try {
       await launchEngine(true, false)
       return get().serverStatus
@@ -292,24 +317,154 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
     }
   },
 
-  rotateProxyAndRestart: async () => {
-    const { infiniteProxyListUrl, infiniteCustomProxies, infiniteActiveProxy, infiniteRotationsCount } = get()
-    set({ busy: true, infiniteLastEvent: "Fetching exit-IP proxies..." })
+  restartWarpApp: async () => {
+    if (!StandaloneRuntime) return false
+    set({ busy: true, infiniteLastEvent: "Restarting Cloudflare WARP app via Device Shell..." })
     try {
-      const candidates = await fetchProxyCandidates(infiniteProxyListUrl, infiniteCustomProxies)
-      const nextProxy = candidates.find((p) => p !== infiniteActiveProxy) ?? candidates[0] ?? null
-      if (!nextProxy) {
-        set({ infiniteLastEvent: "No working proxy candidates found" })
+      const res = await StandaloneRuntime.restartWarpApp()
+      if (res.ok) {
+        directExitIpCache = res.exitIp ?? directExitIpCache
+        set({
+          infiniteExitIp: res.exitIp,
+          infiniteLastEvent: res.exitIp ? `Restarted WARP app · IP ${res.exitIp}` : "Restarted WARP app",
+        })
+        return true
+      }
+      set({ infiniteLastEvent: res.error || "Failed to restart WARP app" })
+      return false
+    } catch (e) {
+      set({ infiniteLastEvent: messageOf(e) })
+      return false
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  rotateProxyAndRestart: async () => {
+    const {
+      infiniteMode,
+      infiniteWarpProxyUrl,
+      infiniteProxyListUrl,
+      infiniteCustomProxies,
+      infiniteActiveProxy,
+      infiniteExitIp,
+      infiniteRotationsCount,
+    } = get()
+    set({ busy: true, infiniteLastEvent: "Checking egress options..." })
+    try {
+      // Remember exhausted exit IPs & dead proxies in module-level sets so we don't loop back.
+      if (infiniteActiveProxy) deadProxies.set(infiniteActiveProxy, Date.now() + DEAD_PROXY_TTL_MS)
+      if (infiniteExitIp) exhaustedExitIps.add(infiniteExitIp)
+      pruneDeadProxies()
+
+      if (StandaloneRuntime && (infiniteMode === "auto" || infiniteMode === "warp" || infiniteMode === "airplane")) {
+        const egress = await StandaloneRuntime.getEgressInfo(infiniteWarpProxyUrl).catch(() => null)
+
+        // 1) Local WARP / WireGuard proxy (127.0.0.1:40000) — fast, stable SSE streaming
+        if ((infiniteMode === "auto" || infiniteMode === "warp") && egress?.warpReachable && egress.warpProxy) {
+          const isNewIp = !egress.warpExitIp || !exhaustedExitIps.has(egress.warpExitIp)
+          if (isNewIp || infiniteMode === "warp") {
+            const lat = egress.warpLatencyMs != null ? `${egress.warpLatencyMs}ms` : "local"
+            set({
+              infiniteActiveProxy: egress.warpProxy,
+              infiniteExitIp: egress.warpExitIp,
+              infiniteLatencyMs: egress.warpLatencyMs,
+              infiniteRotationsCount: infiniteRotationsCount + 1,
+              infiniteLastEvent: `Using WARP proxy ${egress.warpProxy} · ${lat}${egress.warpExitIp ? ` · IP ${egress.warpExitIp}` : ""}`,
+            })
+            await get().stopServer()
+            await get().startServer(egress.warpProxy)
+            return egress.warpProxy
+          }
+        }
+
+        // 2) Airplane-mode toggle via Device Shell (uid 2000) — fresh native carrier IP on cellular
+        if ((infiniteMode === "airplane" || (infiniteMode === "auto" && egress?.isCellular)) && egress?.deviceShellConnected) {
+          set({ infiniteLastEvent: "Cycling Airplane mode via Device Shell for a fresh carrier IP..." })
+          const cycle = await StandaloneRuntime.cycleAirplaneMode(directExitIpCache ?? infiniteExitIp)
+          if (cycle.ok && cycle.newIp) {
+            directExitIpCache = cycle.newIp
+            set({
+              infiniteActiveProxy: null,
+              infiniteExitIp: cycle.newIp,
+              infiniteLatencyMs: null,
+              infiniteRotationsCount: infiniteRotationsCount + 1,
+              infiniteLastEvent: cycle.changed
+                ? `Carrier IP rotated: ${cycle.oldIp ?? "?"} → ${cycle.newIp}`
+                : `Reconnected cellular · IP ${cycle.newIp}`,
+            })
+            await get().stopServer()
+            await get().startServer(null)
+            return `direct:${cycle.newIp}`
+          }
+          if (infiniteMode === "airplane") {
+            set({ infiniteLastEvent: cycle.error || "Airplane mode toggle failed" })
+            return null
+          }
+        }
+
+        if (infiniteMode === "warp") {
+          set({ infiniteLastEvent: `No WARP proxy listening at ${infiniteWarpProxyUrl}. Start a local WARP proxy or switch mode to Auto.` })
+          return null
+        }
+        if (infiniteMode === "airplane") {
+          set({ infiniteLastEvent: "Connect Device Shell (Wireless ADB) first to toggle Airplane mode." })
+          return null
+        }
+      }
+
+      set({ infiniteLastEvent: "Fetching HTTPS proxy lists..." })
+
+      const excludedProxies = Array.from(deadProxies.keys())
+      const [candidates, directIp] = await Promise.all([
+        fetchProxyCandidates(infiniteProxyListUrl, infiniteCustomProxies, excludedProxies),
+        directExitIpCache
+          ? Promise.resolve(directExitIpCache)
+          : StandaloneRuntime
+            ? StandaloneRuntime.getDirectExitIp(3500).catch(() => null)
+            : Promise.resolve(null),
+      ])
+      if (directIp) directExitIpCache = directIp
+
+      if (candidates.length === 0) {
+        set({ infiniteLastEvent: "No fresh proxy candidates found. Add your own proxy or try again." })
         return null
       }
+
+      if (!StandaloneRuntime) {
+        set({ infiniteLastEvent: "Native proxy verifier is only available on Android." })
+        return null
+      }
+
+      const excludedIps = Array.from(
+        new Set([...(directExitIpCache ? [directExitIpCache] : []), ...Array.from(exhaustedExitIps)]),
+      )
+      set({ infiniteLastEvent: `Testing ${Math.min(candidates.length, 80)} proxies for live HTTPS...` })
+
+      const probe = await StandaloneRuntime.findWorkingProxy(candidates.slice(0, 80), excludedIps, 3500)
+      const now = Date.now()
+      for (const bad of probe.failedProxies) {
+        deadProxies.set(bad, now + DEAD_PROXY_TTL_MS)
+      }
+
+      if (!probe.proxy || !probe.exitIp) {
+        set({
+          infiniteLastEvent: `Tested ${probe.testedCount} proxies — none passed HTTPS check. Try again or add your own.`,
+        })
+        return null
+      }
+
+      const latencyLabel = probe.latencyMs != null ? `${probe.latencyMs}ms` : "verified"
       set({
-        infiniteActiveProxy: nextProxy,
+        infiniteActiveProxy: probe.proxy,
+        infiniteExitIp: probe.exitIp,
+        infiniteLatencyMs: probe.latencyMs,
         infiniteRotationsCount: infiniteRotationsCount + 1,
-        infiniteLastEvent: `Rotated exit proxy to ${nextProxy}`,
+        infiniteLastEvent: `Verified ${probe.proxy} · ${latencyLabel} · IP ${probe.exitIp} (tested ${probe.testedCount})`,
       })
       await get().stopServer()
-      await get().startServer(nextProxy)
-      return nextProxy
+      await get().startServer(probe.proxy)
+      return probe.proxy
     } catch (e) {
       set({ infiniteLastEvent: messageOf(e) })
       return null

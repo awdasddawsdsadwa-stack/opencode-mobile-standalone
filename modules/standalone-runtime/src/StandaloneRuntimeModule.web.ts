@@ -104,5 +104,23 @@ export default {
   startTerminalSession: async () => "",
   sendTerminalInput: async () => false,
   stopTerminalSession: async () => false,
+  getDirectExitIp: async () => null,
+  findWorkingProxy: async () => ({
+    proxy: null,
+    exitIp: null,
+    latencyMs: null,
+    testedCount: 0,
+    failedProxies: [],
+  }),
+  getEgressInfo: async () => ({
+    isCellular: false,
+    deviceShellConnected: false,
+    warpReachable: false,
+    warpProxy: null,
+    warpExitIp: null,
+    warpLatencyMs: null,
+  }),
+  cycleAirplaneMode: async () => ({ ok: false, oldIp: null, newIp: null, changed: false, error: "Android only" }),
+  restartWarpApp: async () => ({ ok: false, exitIp: null, error: "Android only" }),
   addListener: () => ({ remove: () => {} }),
 }

@@ -1,11 +1,18 @@
 /**
  * OpenCode Infinite recovery helpers (ported from jekooo/opencode-infinite).
- * Detects free-tier usage/rate limits and rotates HTTP proxies for the local
- * standalone opencode server so sessions can resume seamlessly.
+ * Detects free-tier usage/rate limits and rotates HTTPS-capable HTTP proxies
+ * for the local standalone opencode server so sessions can resume seamlessly.
  */
 
 export const DEFAULT_PROXY_LIST_URL =
-  "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=protocolipport&format=text"
+  "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&ssl=yes&timeout=5000&proxy_format=protocolipport&format=text"
+
+export const FALLBACK_PROXY_LIST_URLS: readonly string[] = [
+  "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+  "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+  "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt",
+  "https://proxylist.geonode.com/api/proxy-list?limit=150&page=1&sort_by=lastChecked&sort_type=desc&protocols=http%2Chttps",
+]
 
 const PAT_NOOP =
   /context_length_exceeded|maximum context length|context window|invalid_api_key|authentication_error|model_not_found/i
@@ -31,7 +38,30 @@ export const classifyInfiniteError = classifyOpenCodeError
 export function parseProxyList(raw: string): string[] {
   const seen = new Set<string>()
   const out: string[] = []
-  for (const line of raw.split(/\r?\n/)) {
+  const trimmedRaw = raw.trim()
+  if (!trimmedRaw) return out
+
+  // Support Geonode JSON format: { data: [{ ip: "...", port: "8080" }] }
+  if (trimmedRaw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmedRaw) as { data?: Array<{ ip?: string; port?: string | number }> }
+      if (Array.isArray(parsed.data)) {
+        for (const item of parsed.data) {
+          if (!item?.ip || !item?.port) continue
+          const candidate = `http://${item.ip}:${item.port}`
+          if (!seen.has(candidate)) {
+            seen.add(candidate)
+            out.push(candidate)
+          }
+        }
+        return out
+      }
+    } catch {
+      // Fall through to line regex parsing
+    }
+  }
+
+  for (const line of trimmedRaw.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed || trimmed.startsWith("#")) continue
     const match = trimmed.match(/(?:https?:\/\/)?(\d{1,3}(?:\.\d{1,3}){3}:\d{2,5})/i)
@@ -45,30 +75,74 @@ export function parseProxyList(raw: string): string[] {
   return out
 }
 
-export async function fetchProxyCandidates(
-  sourceUrl: string = DEFAULT_PROXY_LIST_URL,
-  customProxiesRaw: string = "",
-): Promise<string[]> {
-  const custom = customProxiesRaw.trim() ? parseProxyList(customProxiesRaw) : []
-  if (!sourceUrl.trim() || sourceUrl.trim() === "-") {
-    return custom
+function shuffleInPlace<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const tmp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = tmp
   }
+  return arr
+}
 
+async function fetchOneList(url: string, timeoutMs = 8_000): Promise<string[]> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 10_000)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const res = await fetch(sourceUrl.trim(), { signal: controller.signal })
-    if (!res.ok) {
-      return custom
-    }
+    const res = await fetch(url, { signal: controller.signal })
+    if (!res.ok) return []
     const text = await res.text()
-    const fetched = parseProxyList(text)
-    return Array.from(new Set([...custom, ...fetched]))
+    return parseProxyList(text)
   } catch {
-    return custom
+    return []
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Fetches candidate HTTP proxies from the user's custom list + configured URL
+ * + curated fallback sources in parallel. Custom proxies always stay first;
+ * public proxies are deduplicated and shuffled so rotations don't repeatedly
+ * hit the same dead entries at the top of a static list.
+ */
+export async function fetchProxyCandidates(
+  sourceUrl: string = DEFAULT_PROXY_LIST_URL,
+  customProxiesRaw: string = "",
+  excludeProxies: Iterable<string> = [],
+): Promise<string[]> {
+  const excluded = new Set(excludeProxies)
+  const custom = customProxiesRaw.trim()
+    ? parseProxyList(customProxiesRaw).filter((p) => !excluded.has(p))
+    : []
+
+  const trimmedSource = sourceUrl.trim()
+  if (trimmedSource === "-") {
+    return custom
+  }
+
+  const urls = Array.from(
+    new Set([
+      ...(trimmedSource ? [trimmedSource] : [DEFAULT_PROXY_LIST_URL]),
+      ...FALLBACK_PROXY_LIST_URLS,
+    ]),
+  )
+
+  const results = await Promise.all(urls.map((u) => fetchOneList(u)))
+  const customSet = new Set(custom)
+  const publicSeen = new Set<string>()
+  const publicList: string[] = []
+
+  for (const list of results) {
+    for (const proxy of list) {
+      if (excluded.has(proxy) || customSet.has(proxy) || publicSeen.has(proxy)) continue
+      publicSeen.add(proxy)
+      publicList.push(proxy)
+    }
+  }
+
+  shuffleInPlace(publicList)
+  return [...custom, ...publicList]
 }
 
 export async function probeFastestProxy(
@@ -77,27 +151,5 @@ export async function probeFastestProxy(
   maxToProbe = 12,
 ): Promise<string | null> {
   const list = candidates.filter((p) => p !== excludeProxy).slice(0, maxToProbe)
-  if (list.length === 0) return candidates[0] ?? null
-  // Fast reachability check on proxy TCP host:port via HTTP CONNECT/GET timeout
-  const batchSize = 6
-  for (let i = 0; i < list.length; i += batchSize) {
-    const batch = list.slice(i, i + batchSize)
-    const results = await Promise.all(
-      batch.map(async (proxy) => {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 2000)
-        try {
-          const res = await fetch(proxy, { method: "HEAD", signal: controller.signal })
-          return res.status > 0 ? proxy : null
-        } catch {
-          return null
-        } finally {
-          clearTimeout(timer)
-        }
-      }),
-    )
-    const hit = results.find(Boolean)
-    if (hit) return hit
-  }
   return list[0] ?? null
 }

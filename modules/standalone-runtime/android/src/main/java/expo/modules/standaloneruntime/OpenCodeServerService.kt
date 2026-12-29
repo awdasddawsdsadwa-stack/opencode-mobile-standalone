@@ -424,7 +424,7 @@ class OpenCodeServerService : Service() {
         append("TMPDIR=/data/local/tmp PAGER=cat GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 ")
         append("PATH=/data/local/tmp/re-tools/bin:\$PATH ")
         append("OPENCODE_SERVER_USERNAME=opencode OPENCODE_SERVER_PASSWORD=${q(launch.password)} ")
-        launch.proxyUrl?.let { append("HTTP_PROXY=${q(it)} HTTPS_PROXY=${q(it)} NO_PROXY=127.0.0.1,localhost ") }
+        launch.proxyUrl?.let { append("HTTP_PROXY=${q(it)} HTTPS_PROXY=${q(it)} http_proxy=${q(it)} https_proxy=${q(it)} NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost ") }
       }
       val res = AdbShellManager.exec(
         "chmod 600 $ADB_HOME/.config/opencode/*; cd ${q(launch.workDir)} || exit 1; umask 077; " +

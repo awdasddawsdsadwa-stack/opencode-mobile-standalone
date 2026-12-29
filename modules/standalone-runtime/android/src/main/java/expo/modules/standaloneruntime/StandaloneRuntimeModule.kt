@@ -488,6 +488,47 @@ class StandaloneRuntimeModule : Module() {
       TerminalSessionManager.stopSession(sessionId)
     }
 
+
+    AsyncFunction("getDirectExitIp") Coroutine { timeoutMs: Int ->
+      withContext(Dispatchers.IO) {
+        ProxyProbe.getDirectExitIp(timeoutMs)
+      }
+    }
+
+    AsyncFunction("findWorkingProxy") Coroutine { candidates: List<String>, excludedIps: List<String>, timeoutMs: Int ->
+      withContext(Dispatchers.IO) {
+        ProxyProbe.findWorkingProxy(candidates, excludedIps, timeoutMs)
+      }
+    }
+
+
+    AsyncFunction("getEgressInfo") Coroutine { warpProxyUrl: String ->
+      val context = ctx()
+      withContext(Dispatchers.IO) {
+        val warp = EgressManager.checkLocalWarpProxy(warpProxyUrl)
+        mapOf(
+          "isCellular" to EgressManager.isCellularActive(context),
+          "deviceShellConnected" to AdbShellManager.isConnected(),
+          "warpReachable" to (warp["reachable"] == true),
+          "warpProxy" to warp["proxy"],
+          "warpExitIp" to warp["exitIp"],
+          "warpLatencyMs" to warp["latencyMs"],
+        )
+      }
+    }
+
+    AsyncFunction("cycleAirplaneMode") Coroutine { oldIp: String? ->
+      withContext(Dispatchers.IO) {
+        EgressManager.cycleAirplaneMode(oldIp)
+      }
+    }
+
+    AsyncFunction("restartWarpApp") Coroutine {
+      withContext(Dispatchers.IO) {
+        EgressManager.restartWarpApp()
+      }
+    }
+
     AsyncFunction("pullFileAdb") Coroutine { remotePath: String, localPath: String ->
       withContext(Dispatchers.IO) {
         AdbShellManager.pullFile(remotePath, localPath)
