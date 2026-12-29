@@ -19,7 +19,7 @@ interface DeviceShell {
  * the model: every failure says what to try next, and long output is cut in
  * the middle so the start and the end (where errors live) both survive.
  */
-class DeviceTools(private val shell: DeviceShell) {
+class DeviceTools(private val shell: DeviceShell) : McpTools("android-device", INSTRUCTIONS) {
 
   companion object {
     const val MAX_OUTPUT_CHARS = 30_000
@@ -42,7 +42,13 @@ Start with device_status({}). Arguments ending in ? are optional.
 - device_logcat({package?, level?, contains?, lines?})
 - device_screenshot({})
 """.trim()
-    private val PROTOCOLS = setOf("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+    const val USE_PHONE_CONTROL =
+      "Tapping and typing from the shell is blocked, because the user could not see or stop it. Use the phone control tools instead. " +
+        "If you don't have them, ask the user to turn on Settings > Phone control."
+    private val INPUT_COMMAND = Regex("""(^|[;&|(\s'"`/])input\s+(-d\s+\S+\s+)?(\w+\s+)?(tap|swipe|text|keyevent|keycombination|motionevent|draganddrop|press|roll|scroll)\b""")
+
+    /** Phone control shows what it does and can be stopped. A shell command that taps would get around that. */
+    fun injectsInput(command: String): Boolean = INPUT_COMMAND.containsMatchIn(command)
 
     fun quote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 
@@ -66,48 +72,6 @@ Start with device_status({}). Arguments ending in ? are optional.
     }
   }
 
-  fun handle(body: String): Pair<Int, String> {
-    val req = runCatching { JSONObject(body) }.getOrNull()
-      ?: return 400 to rpcError(null, -32700, "Parse error: body is not a JSON object")
-    val method = req.optString("method")
-    // No id means a notification: acknowledge, never answer.
-    if (!req.has("id")) return 202 to ""
-    val id = req.opt("id")
-    val params = req.optJSONObject("params") ?: JSONObject()
-    val result = when (method) {
-      "initialize" -> {
-        val asked = params.optString("protocolVersion")
-        JSONObject()
-          .put("protocolVersion", if (asked in PROTOCOLS) asked else "2025-06-18")
-          .put("capabilities", JSONObject().put("tools", JSONObject()))
-          .put("serverInfo", JSONObject().put("name", "android-device").put("version", "2.0.0"))
-          .put(
-            "instructions",
-            INSTRUCTIONS,
-          )
-      }
-      "ping" -> JSONObject()
-      "tools/list" -> JSONObject().put("tools", definitions())
-      "tools/call" -> call(params.optString("name"), params.optJSONObject("arguments") ?: JSONObject())
-      else -> return 200 to rpcError(id, -32601, "Method not found: $method")
-    }
-    return 200 to JSONObject().put("jsonrpc", "2.0").put("id", id ?: JSONObject.NULL).put("result", result).toString()
-  }
-
-  private fun rpcError(id: Any?, code: Int, message: String): String =
-    JSONObject()
-      .put("jsonrpc", "2.0")
-      .put("id", id ?: JSONObject.NULL)
-      .put("error", JSONObject().put("code", code).put("message", message))
-      .toString()
-
-  private fun text(value: String, isError: Boolean = false): JSONObject =
-    JSONObject()
-      .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", value)))
-      .put("isError", isError)
-
-  private fun fail(message: String) = text(message, isError = true)
-
   private fun shellText(res: ShellResult, timeoutSec: Int): JSONObject {
     val out = truncate(formatResult(res))
     if (res.exitCode == 0) return text(out.ifBlank { "(no output, exit 0)" })
@@ -119,8 +83,7 @@ Start with device_status({}). Arguments ending in ? are optional.
     return fail(if (out.isBlank()) note else out.trimEnd() + "\n" + note)
   }
 
-  fun call(name: String, args: JSONObject): JSONObject {
-    if (definitionNames.none { it == name }) return fail("Unknown tool: $name. Available: ${definitionNames.joinToString()}")
+  override fun run(name: String, args: JSONObject): JSONObject {
     if (name == "device_status") return status()
     if (!shell.ensureConnected()) return fail(NOT_CONNECTED)
     return try {
@@ -169,6 +132,7 @@ Start with device_status({}). Arguments ending in ? are optional.
   private fun runShell(args: JSONObject): JSONObject {
     val cmd = args.optString("command").trim()
     if (cmd.isEmpty()) return fail("Missing 'command'.")
+    if (injectsInput(cmd)) return fail(USE_PHONE_CONTROL)
     val timeout = args.optInt("timeout_seconds", DEFAULT_TIMEOUT_SEC).coerceIn(1, MAX_TIMEOUT_SEC)
     val cwd = args.optString("cwd").trim()
     val full = if (cwd.isEmpty()) cmd else "cd ${quote(cwd)} || exit 1\n$cmd"
@@ -308,25 +272,7 @@ Start with device_status({}). Arguments ending in ? are optional.
       .put("isError", false)
   }
 
-  private class Prop(val name: String, val type: String, val description: String, val required: Boolean = false)
-
-  private fun tool(name: String, description: String, readOnly: Boolean, vararg props: Prop): JSONObject {
-    val properties = JSONObject()
-    props.forEach { properties.put(it.name, JSONObject().put("type", it.type).put("description", it.description)) }
-    return JSONObject()
-      .put("name", name)
-      .put("description", description)
-      .put("annotations", JSONObject().put("readOnlyHint", readOnly))
-      .put(
-        "inputSchema",
-        JSONObject()
-          .put("type", "object")
-          .put("properties", properties)
-          .put("required", JSONArray(props.filter { it.required }.map { it.name })),
-      )
-  }
-
-  private val toolList = listOf(
+  override val toolList = listOf(
     tool("device_status", "Check that phone access works, and get the model, Android version, screen size, battery and free storage. Call this before other device tools.", true),
     tool(
       "device_shell",
@@ -381,8 +327,4 @@ Start with device_status({}). Arguments ending in ? are optional.
     ),
     tool("device_screenshot", "Take a screenshot of the phone and look at it.", true),
   )
-
-  private val definitionNames = toolList.map { it.getString("name") }
-
-  fun definitions(): JSONArray = JSONArray(toolList)
 }

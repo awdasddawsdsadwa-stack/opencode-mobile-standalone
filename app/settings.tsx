@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTranslation } from "react-i18next"
 import { router } from "expo-router"
 import { BottomCard, Row, Section, StatusDot, ToggleRow, type IconName } from "../src/components/ui"
+import { useAssistant } from "../src/stores/assistant"
 import { useAuth } from "../src/stores/auth"
 import { useSettings } from "../src/stores/settings"
 import { useStandalone } from "../src/stores/standalone"
@@ -33,6 +34,7 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets()
   const engine = useStandalone((s) => s.engine)
   const adbConnected = useStandalone((s) => s.adbStatus.connected)
+  const phoneControl = useAssistant((s) => s.status?.ready ?? false)
   const onPhone = engine !== "unavailable"
   const [languageOpen, setLanguageOpen] = useState(false)
   const { notifications, setNotification, locale, setLocale, themePreset, setThemePreset, appearance, setAppearance } = useSettings()
@@ -116,6 +118,7 @@ export default function SettingsScreen() {
         {onPhone ? (
           <>
             <Row icon="phone-portrait-outline" title={t("app.phoneAccess")} subtitle={t("settings.assistant.phoneAccessHint")} right={<StatusDot state={adbConnected ? "ok" : "off"} />} chevron onPress={() => router.push("/phone-access")} testID="settings-phone-access" />
+            <Row icon="hand-left-outline" title={t("app.phoneControl")} subtitle={t("settings.assistant.phoneControlHint")} right={<StatusDot state={phoneControl ? "ok" : "off"} />} chevron onPress={() => router.push("/phone-control")} testID="settings-phone-control" />
             <Row icon="extension-puzzle-outline" title={t("app.extensions")} subtitle={t("settings.assistant.extensionsHint")} chevron onPress={() => router.push("/extensions")} testID="settings-extensions" />
           </>
         ) : null}

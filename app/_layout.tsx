@@ -13,6 +13,7 @@ import { I18nextProvider, useTranslation } from "react-i18next"
 import i18n from "../src/lib/i18n/config"
 import { useAuth } from "../src/stores/auth"
 import { useConnections } from "../src/stores/connections"
+import { startAssistantSync } from "../src/stores/assistant"
 import { useStandalone } from "../src/stores/standalone"
 import SetupScreen from "./setup"
 import { useEvents } from "../src/stores/events"
@@ -170,6 +171,8 @@ function RootLayout() {
     return () => sub.remove()
   }, [])
 
+  useEffect(startAssistantSync, [])
+
   // Connect/disconnect SSE and load catalog when client changes
   useEffect(() => {
     if (client && !sseStarted.current) {
@@ -259,6 +262,7 @@ function RootLayout() {
               <Stack.Screen name="connections" options={{ title: t("app.servers") }} />
               <Stack.Screen name="providers" options={{ title: t("app.providers") }} />
               <Stack.Screen name="phone-access" options={{ title: t("app.phoneAccess") }} />
+              <Stack.Screen name="phone-control" options={{ title: t("app.phoneControl") }} />
               <Stack.Screen name="extensions" options={{ title: t("app.extensions") }} />
               <Stack.Screen
                 name="session/[id]"

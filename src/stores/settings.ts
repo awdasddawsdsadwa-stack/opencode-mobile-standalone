@@ -2,7 +2,7 @@ import { create } from "zustand"
 import * as SecureStore from "expo-secure-store"
 import { Appearance as SystemAppearance } from "react-native"
 import { type Category, defaultPreferences } from "../lib/notifications"
-import { clampPageSize, mergeStoredSettings } from "../lib/settings-merge"
+import { clampPageSize, mergeStoredSettings, enableFinishedAlerts, ALERTS_VERSION } from "../lib/settings-merge"
 import { setAppLocale } from "../lib/i18n/config"
 import type { LocalePreference } from "../lib/i18n/locale-resolve"
 import { DEFAULT_PRESET, isPresetId, type PresetId } from "../lib/theme"
@@ -23,6 +23,7 @@ interface Settings {
   themePreset: PresetId
   appearance: Appearance
   lastModel: ModelChoice | null
+  alertsVersion: number
 }
 
 const DEFAULTS: Settings = {
@@ -32,6 +33,7 @@ const DEFAULTS: Settings = {
   themePreset: DEFAULT_PRESET,
   appearance: "system",
   lastModel: null,
+  alertsVersion: ALERTS_VERSION,
 }
 
 interface SettingsState extends Settings {
@@ -53,6 +55,7 @@ function snapshot(get: () => SettingsState): Settings {
     themePreset: get().themePreset,
     appearance: get().appearance,
     lastModel: get().lastModel,
+    alertsVersion: get().alertsVersion,
   }
 }
 
@@ -79,7 +82,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
     }
     if (parsed) {
       // Merge stored settings with defaults so new fields/categories get their default
-      const merged = mergeStoredSettings(DEFAULTS, parsed)
+      const merged = enableFinishedAlerts(mergeStoredSettings(DEFAULTS, parsed), parsed.alertsVersion)
       if (!isPresetId(merged.themePreset)) merged.themePreset = DEFAULT_PRESET
       useThemePreset.getState().setPresetId(merged.themePreset)
       applyAppearance(merged.appearance)

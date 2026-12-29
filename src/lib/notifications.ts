@@ -41,11 +41,11 @@ export const categoryMeta: Record<Category, { labelKey: string; descriptionKey: 
   },
 }
 
-// Default state — permissions and questions on (they block work), the rest off
+// Default state: all on. Each can be switched off in Settings.
 export const defaultPreferences: Record<Category, boolean> = {
   permissions: true,
   questions: true,
-  completed: false,
+  completed: true,
   errors: true,
   connection: true,
 }

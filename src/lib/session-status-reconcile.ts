@@ -1,5 +1,28 @@
 /**
- * Decide whether a session the client believes is "busy" has actually
+ * What to change so the app agrees with the engine about which chats are
+ * working. Events are missed while Android has the app paused, and all of them
+ * when it closed the app, so both directions happen: a finished chat still
+ * marked busy, and a working chat with no Stop button.
+ *
+ * `before` is the state from when the engine was asked. A chat whose status has
+ * changed since then heard from the engine more recently and is left alone.
+ */
+export function statusCorrections<S extends { type: string }>(
+  before: Record<string, S>,
+  current: Record<string, S>,
+  running: ReadonlySet<string>,
+  /** False when only some projects answered: then a chat that isn't listed may still be working. */
+  complete: boolean,
+): { busy: string[]; idle: string[] } {
+  const untouched = (id: string) => before[id] === current[id]
+  return {
+    busy: [...running].filter((id) => untouched(id) && (current[id]?.type ?? "idle") === "idle"),
+    idle: complete ? Object.keys(current).filter((id) => untouched(id) && current[id].type !== "idle" && !running.has(id)) : [],
+  }
+}
+
+/**
+ * Only for servers that can't say what is running. Decide whether a session the client believes is "busy" has actually
  * finished, based on the tail of its message history.
  *
  * Why this exists (issue #123): `sessionStatus`/`sending` are SSE-driven —
@@ -23,12 +46,14 @@
  */
 export function isSessionActuallyIdle(
   messages:
-    | readonly { role?: unknown; time?: { completed?: unknown } | null; error?: unknown }[]
+    | readonly { role?: unknown; time?: { completed?: unknown } | null; error?: unknown; finish?: unknown }[]
     | null
     | undefined,
 ): boolean {
   if (!messages || messages.length === 0) return false
   const last = messages[messages.length - 1]
   if (last.role !== "assistant") return false
+  // Each step of a run is its own completed message. After this one the agent goes on.
+  if (last.finish === "tool-calls" && !last.error) return false
   return Boolean(last.time?.completed) || Boolean(last.error)
 }

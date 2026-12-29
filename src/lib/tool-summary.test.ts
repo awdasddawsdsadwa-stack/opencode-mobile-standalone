@@ -50,3 +50,10 @@ test("counts follow first use", () => {
     { kind: "run", count: 1 },
   ])
 })
+
+test("phone control reads as what it did", () => {
+  assert.equal(toolInfo(tool("phone_open", { app: "Clock" })).target, "open Clock")
+  assert.equal(toolInfo(tool("phone_tap", { element: 3 })).target, "tap")
+  assert.equal(toolInfo(tool("execute", { code: 'return await tools.phone.open({ app: "Clock" })' })).target, "open Clock")
+  assert.equal(toolInfo(tool("execute", { code: "return await tools.phone.screen({})" })).kind, "device")
+})

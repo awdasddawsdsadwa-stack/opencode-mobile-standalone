@@ -93,6 +93,26 @@ export interface DevToolsStatus {
   installed: boolean
 }
 
+export interface PhoneControlStatus {
+  enabled: boolean
+  /** On, and able to show the bar with the Stop button. */
+  ready: boolean
+  /** The phone access helper is running. */
+  helper: boolean
+  /** Whether the current model can see screenshots. Null until it has been tested. */
+  vision: boolean | null
+  speak: boolean
+  isDefaultAssistant: boolean
+}
+
+/** What the assistant panel and native notifications need to know while this app isn't running. */
+export interface AssistantOptions {
+  model?: { providerID: string; modelID: string; variant?: string }
+  directory?: string
+  speak?: boolean
+  alerts?: Record<string, boolean>
+}
+
 interface StandaloneRuntimeNative {
   getRuntimeInfo(): Promise<RuntimeInfo>
   startLocalServer(
@@ -131,6 +151,19 @@ interface StandaloneRuntimeNative {
   saveSkill(name: string, content: string): Promise<boolean>
   deleteSkill(name: string): Promise<boolean>
   setAgentBusy(busy: boolean): Promise<void>
+  getPhoneControl(): Promise<PhoneControlStatus>
+  /** The engine has to restart before it knows. */
+  setPhoneControl(on: boolean): Promise<PhoneControlStatus>
+  /** JSON of AssistantOptions. */
+  setAssistantOptions(json: string): Promise<void>
+  /** Call before a chat that may use the phone: ends an earlier Stop, and says which model to test. */
+  preparePhoneControl(model: string): Promise<boolean>
+  forgetPhoneVision(): Promise<PhoneControlStatus>
+  openAssistant(listen: boolean): Promise<void>
+  /** False when Android's settings page was opened for the user to choose. */
+  makeDefaultAssistant(): Promise<boolean>
+  addAssistantTile(): Promise<boolean>
+  clearAlert(sessionId: string): Promise<void>
   listWorkspaces(): Promise<WorkspaceList>
   createWorkspace(name: string, shared: boolean): Promise<string>
   hasFileAccess(): Promise<boolean>

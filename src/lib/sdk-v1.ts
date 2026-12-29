@@ -630,6 +630,12 @@ export function createV1Client(config: ClientConfig) {
         }
       },
 
+      /** Ids of the chats in this project the engine is working on right now. */
+      running: async (): Promise<string[]> => {
+        const body = await request<Record<string, { type?: string }>>(config, "/session/status")
+        return Object.entries(body ?? {}).filter(([, status]) => status?.type !== "idle").map(([id]) => id)
+      },
+
       abort: (sessionID: string) => request<boolean>(config, `/session/${sessionID}/abort`, { method: "POST" }),
 
       diff: (sessionID: string, messageID?: string) => {

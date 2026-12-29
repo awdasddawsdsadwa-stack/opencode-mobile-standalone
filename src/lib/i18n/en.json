@@ -83,7 +83,8 @@
       "providersHint": "API keys for the models you use",
       "phoneAccessHint": "Let the assistant use apps, logs and shared files",
       "extensionsHint": "MCP servers and skills",
-      "serversHint": "Connect to opencode on another computer"
+      "serversHint": "Connect to opencode on another computer",
+      "phoneControlHint": "Let the assistant tap, type and look, by voice or chat"
     }
   },
   "session": {
@@ -547,7 +548,9 @@
     "phoneAccess": "Phone access",
     "extensions": "Tools and skills",
     "engine": "On-device engine",
-    "thisPhone": "This phone"
+    "thisPhone": "This phone",
+    "phoneControl": "Phone control",
+    "talk": "Talk to the assistant"
   },
   "sidebar": {
     "search": "Search chats",

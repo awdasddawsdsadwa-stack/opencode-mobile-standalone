@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { clampPageSize, mergeStoredSettings } from "./settings-merge.ts"
+import { clampPageSize, mergeStoredSettings, enableFinishedAlerts } from "./settings-merge.ts"
 
 const DEFAULTS = {
   pageSize: 25,
@@ -49,4 +49,12 @@ test("does not mutate the inputs", () => {
   assert.equal(parsed.notifications.a, false) // untouched
   assert.equal(merged.notifications.a, false)
   assert.notEqual(merged.notifications, defaults.notifications)
+})
+
+test("finished alerts are switched on once, and a later choice stays", () => {
+  const off = { notifications: { completed: false, errors: false } }
+  const first = enableFinishedAlerts(off, undefined)
+  assert.deepEqual(first.notifications, { completed: true, errors: false })
+  const later = { ...first, notifications: { ...first.notifications, completed: false } }
+  assert.equal(enableFinishedAlerts(later, first.alertsVersion).notifications.completed, false)
 })

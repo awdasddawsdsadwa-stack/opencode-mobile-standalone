@@ -36,12 +36,19 @@ object ShellHelper {
       exitProcess(2)
     }
     val shell = DirectShell()
+    val screen = AndroidScreen(shell, packageName).apply { prepare() }
+    val watcher = AgentWatcher { shell.exec(AgentAlerts.command(packageName, it), 20) }
     val server = BridgeServer(
       port = PORT,
       token = token,
       shell = shell,
       info = { mapOf("helper" to true, "version" to version, "uid" to shell.uid, "pid" to pid()) },
       onShutdown = { exitProcess(0) },
+      control = ControlState(File("/data/local/tmp/opencode-control.json")),
+      screen = screen,
+      ownPackage = packageName,
+      showBar = { shell.exec("am startservice -n ${DeviceTools.quote("$packageName/${ControlBar::class.java.name}")}", 15) },
+      onEngine = watcher::watch,
     )
     if (!takeOver(server, token)) {
       System.err.println("port $PORT is taken by something else")
@@ -119,6 +126,12 @@ object ShellHelper {
   fun shutdown(token: String) {
     runCatching { call(token, "/shutdown", "", 1_500) }
   }
+
+  /** Settings, Stop and answers for phone control, and its current state. Null when the helper is not running. */
+  fun control(token: String, request: JSONObject): JSONObject? = runCatching {
+    val (status, body) = call(token, "/control", request.toString(), 3_000)
+    if (status == 200) JSONObject(body) else null
+  }.getOrNull()
 
   fun exec(token: String, command: String, timeoutSec: Int): ShellResult {
     val (_, body) = call(token, "/exec-raw", command, (timeoutSec + 10) * 1000, "X-Timeout: $timeoutSec\r\n")

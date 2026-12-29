@@ -4,19 +4,28 @@ import StandaloneRuntime from "../../modules/standalone-runtime"
 import { useStandalone } from "./standalone"
 import { classifyInfiniteError } from "../lib/infinite"
 import { useSessions, abortedSessions } from "./sessions"
-import { send as notify } from "../lib/notifications"
+import { send, type Payload } from "../lib/notifications"
 import { sanitizeBody } from "../lib/notify-format"
 import { statusFromPart } from "../lib/status-labels"
 import { addBreadcrumb } from "../lib/sentry"
 import { AnalyticsEvent, track } from "../lib/analytics"
 import { recordSuccessfulSession } from "../lib/store-review"
 import { isAuthError } from "../lib/api-error"
-import { isSessionActuallyIdle } from "../lib/session-status-reconcile"
+import { isSessionActuallyIdle, statusCorrections } from "../lib/session-status-reconcile"
 import { AppState } from "react-native"
 import * as Network from "expo-network"
 import { mergePendingPermissions, normalizePendingPermission, normalizePermissionEvent, type PendingPermission } from "../lib/permissions"
 import { SSE_DIAL_TIMEOUT_MS, SSE_LIVENESS_EVENT_TYPE, SSE_STALE_LIVE_MS } from "../lib/sse"
 import type { Client, Part, Session, Message } from "../lib/sdk"
+
+/**
+ * Notifications about the phone's own engine come from native code (AgentAlerts),
+ * which still runs when Android pauses this app. Only other servers need these.
+ */
+function notify(payload: Payload) {
+  if (StandaloneRuntime && payload.category !== "connection" && useConnections.getState().activeConnection?.id === BUILT_IN_ID) return
+  void send(payload)
+}
 
 // Session status from the server
 type SessionStatus = { type: "idle" } | { type: "busy" } | { type: "retry"; attempt: number; message: string }
@@ -141,15 +150,21 @@ export async function refreshPending(client: Client, sessionID: string) {
   }
 }
 
-async function refreshAllPending() {
+/** One client per project the app knows about: 1.x answers for one project at a time. */
+function knownClients(): Set<Client> {
   const connectionState = useConnections.getState()
   const clients = new Set<Client>()
   if (connectionState.client) clients.add(connectionState.client)
-  for (const session of useSessions.getState().sessions) {
-    if (!session.directory) continue
-    const client = connectionState.clientForDirectory(session.directory)
+  const { sessions, currentSession } = useSessions.getState()
+  for (const directory of new Set([currentSession?.directory, ...sessions.map((s) => s.directory)])) {
+    const client = directory ? connectionState.clientForDirectory(directory) : null
     if (client) clients.add(client)
   }
+  return clients
+}
+
+async function refreshAllPending() {
+  const clients = knownClients()
   await Promise.all([...clients].map(async (client) => {
     try {
       const pending = await client.permission.list()
@@ -169,55 +184,52 @@ async function refreshAllPending() {
   }))
 }
 
-// Re-sync any session currently marked "busy" against the server after an
-// SSE reconnect. sessionStatus/sending are SSE-driven and there is normally
-// no other path to idle — if the server's busy -> idle `session.status`
-// event fired while the network was down, SSE reconnect resumes the stream
-// from "now" (it does not replay missed events), so without this the busy
-// flag would never clear and the UI would show a stuck 'processing' spinner
-// forever (issue #123).
-//
-// Only ever CLEARS a busy flag the server confirms is stale via
-// isSessionActuallyIdle — it never marks a session busy, so it can't
-// clobber a genuinely still-busy session. Also re-checks sessionStatus right
-// before writing, so a real session.status event that lands while the fetch
-// is in flight (e.g. the session went busy again) wins over this resync.
-async function resyncBusySessions() {
-  const busySessionIDs = Object.entries(useEvents.getState().sessionStatus)
-    .filter(([, status]) => status.type === "busy")
-    .map(([sessionID]) => sessionID)
-  if (busySessionIDs.length === 0) return
+function markIdle(sessionID: string) {
+  useEvents.setState((state) => ({
+    sessionStatus: { ...state.sessionStatus, [sessionID]: { type: "idle" } },
+    statusText: { ...state.statusText, [sessionID]: "" },
+  }))
+  useSessions.setState((state) => ({ sending: { ...state.sending, [sessionID]: false } }))
+  if (useSessions.getState().currentSession?.id === sessionID) useSessions.getState().refreshMessages()
+}
 
+/**
+ * Ask the engine which chats are working, and correct ours. The stream only
+ * reports changes from now on, so whatever changed while the app was paused or
+ * closed is never announced: a finished chat would spin forever (issue #123),
+ * and a working one would have no Stop button.
+ */
+export async function resyncStatuses() {
+  const before = useEvents.getState().sessionStatus
+  const answers = await Promise.all([...knownClients()].map((client) => client.session.running().catch(() => null)))
+  if (answers.length === 0) return
+  if (answers.every((a) => a === null)) return resyncFromMessages()
+
+  const running = new Set(answers.flatMap((a) => a ?? []))
+  const fix = statusCorrections(before, useEvents.getState().sessionStatus, running, !answers.includes(null))
+  if (fix.busy.length > 0) {
+    useEvents.setState((state) => ({
+      sessionStatus: { ...state.sessionStatus, ...Object.fromEntries(fix.busy.map((id) => [id, { type: "busy" } as const])) },
+    }))
+  }
+  fix.idle.forEach(markIdle)
+}
+
+/** For servers that can't say what is running: judge busy chats by their last message. Never marks one busy. */
+async function resyncFromMessages() {
+  const busy = Object.entries(useEvents.getState().sessionStatus).filter(([, status]) => status.type === "busy")
   await Promise.all(
-    busySessionIDs.map(async (sessionID) => {
+    busy.map(async ([sessionID, status]) => {
       try {
-        const sessionsState = useSessions.getState()
-        const session =
-          sessionsState.sessions.find((s) => s.id === sessionID) ??
-          (sessionsState.currentSession?.id === sessionID ? sessionsState.currentSession : undefined)
+        const { sessions, currentSession } = useSessions.getState()
+        const session = sessions.find((s) => s.id === sessionID) ?? (currentSession?.id === sessionID ? currentSession : undefined)
         const connState = useConnections.getState()
-        const client = session?.directory
-          ? connState.clientForDirectory(session.directory) ?? connState.client
-          : connState.client
+        const client = (session?.directory ? connState.clientForDirectory(session.directory) : null) ?? connState.client
         if (!client) return
-
         const response = await client.session.messages(sessionID, { limit: 2 })
-        const messages = (response || []).map((m) => m.info)
-        if (!isSessionActuallyIdle(messages)) return // server says still busy - leave it alone
-
-        // A fresh session.status event may have landed on the SSE stream
-        // while this fetch was in flight — that's authoritative, don't
-        // stomp on it.
-        if (useEvents.getState().sessionStatus[sessionID]?.type !== "busy") return
-
-        useEvents.setState((state) => ({
-          sessionStatus: { ...state.sessionStatus, [sessionID]: { type: "idle" } },
-          statusText: { ...state.statusText, [sessionID]: "" },
-        }))
-        useSessions.setState((state) => ({ sending: { ...state.sending, [sessionID]: false } }))
-        if (useSessions.getState().currentSession?.id === sessionID) {
-          useSessions.getState().refreshMessages()
-        }
+        if (!isSessionActuallyIdle((response || []).map((m) => m.info))) return
+        // An event that arrived meanwhile knows better.
+        if (useEvents.getState().sessionStatus[sessionID] === status) markIdle(sessionID)
       } catch (err) {
         console.warn("[Events] Failed to resync session status for", sessionID, err)
       }
@@ -266,12 +278,9 @@ export const useEvents = create<EventsState>((set, get) => ({
     // Run in background
     ;(async () => {
       let reconnectScheduled = false
-      // True if this connect() call is resuming after a prior disconnect —
-      // gates the one-time busy-session resync below so a cold app start
-      // (sessionStatus is always empty then) never triggers it, and a run of
-      // failed retries can't re-arm the check on every attempt.
-      const isReconnect = get().reconnectAttempts > 0
-      let resyncedAfterReconnect = false
+      // Once per attempt, the first one included: the engine may have been
+      // working since before the app was opened.
+      let resynced = false
       // True once this attempt has demonstrated liveness. The backoff reset
       // below keys off this, not a timer: a silently-failing connection used
       // to clear its own backoff after 10s whether or not anything arrived.
@@ -335,14 +344,10 @@ export const useEvents = create<EventsState>((set, get) => ({
             set({ connected: true, transport: "live", reconnectAttempts: 0, lastDisconnectAt: null, lastDisconnectReason: null })
           }
 
-          // The stream is genuinely live again (we're actually receiving
-          // data, not just optimistically marked "connected") — resync once
-          // per reconnect, not on every event. Runs on quiet reconnects
-          // too: liveness events reach this point, so no session event is
-          // needed to trigger the resync (Finding 1).
-          if (isReconnect && !resyncedAfterReconnect) {
-            resyncedAfterReconnect = true
-            void resyncBusySessions()
+          // Only now, with the stream live: from here on nothing is missed.
+          if (!resynced) {
+            resynced = true
+            void resyncStatuses()
             void refreshAllPending()
           }
 
@@ -688,6 +693,9 @@ export const useEvents = create<EventsState>((set, get) => ({
   reconnectNow: () => {
     const connState = useConnections.getState()
     if (!connState.client) return
+    // Whatever happens to the stream below, the app may have been paused, and a
+    // stream that looks alive can still have lost events.
+    void resyncStatuses()
     // Deduplicated resume (#186): a foreground event and a network-restore
     // event often fire together, and neither may tear down a live stream or
     // race an attempt already dialling — both would open a second stream and
@@ -715,13 +723,8 @@ export const useEvents = create<EventsState>((set, get) => ({
     }
     controller?.abort()
     controller = null
-    // Reset backoff state first: connect() gates its post-reconnect busy
-    // resync on reconnectAttempts > 0, and a foreground resume must resync
-    // even from a previously "stable" (but actually dead) connection — so we
-    // run the resync explicitly below instead.
     set({ reconnectAttempts: 0, lastDisconnectAt: null, lastDisconnectReason: null })
     get().connect()
-    void resyncBusySessions()
     const sessions = useSessions.getState()
     if (sessions.currentSession) {
       sessions.refreshMessages()

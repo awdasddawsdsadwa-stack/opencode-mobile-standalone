@@ -1,0 +1,12 @@
+<resources>
+  <string name="oc_assistant">Assistant</string>
+  <style name="OcAssistantPanel" parent="android:Theme.Material.Light.NoActionBar">
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:backgroundDimEnabled">true</item>
+    <item name="android:backgroundDimAmount">0.3</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+  </style>
+</resources>

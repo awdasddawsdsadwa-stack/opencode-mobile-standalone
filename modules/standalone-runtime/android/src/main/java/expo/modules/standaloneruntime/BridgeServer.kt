@@ -20,8 +20,16 @@ class BridgeServer(
   private val shell: DeviceShell,
   private val info: () -> Map<String, Any?>,
   private val onShutdown: (() -> Unit)? = null,
+  private val control: ControlState = ControlState(),
+  /** Null in the app: only the helper may touch the screen. */
+  screen: PhoneScreen? = null,
+  ownPackage: String = "",
+  showBar: () -> Unit = {},
+  /** Where the engine is, for following what it does. */
+  private val onEngine: (port: Int, password: String) -> Unit = { _, _ -> },
 ) {
   private val tools = DeviceTools(shell)
+  private val phone = PhoneTools(screen, control, ownPackage, showBar)
   private val pool = Executors.newCachedThreadPool()
   @Volatile private var socket: ServerSocket? = null
 
@@ -66,13 +74,15 @@ class BridgeServer(
       return@use
     }
     when (req.path) {
-      "/mcp" -> {
+      "/mcp", "/phone" -> {
         // GET would open a server-to-client stream, which these tools never use.
-        val (status, body) = if (req.method == "POST") tools.handle(req.body) else 405 to ""
+        val server = if (req.path == "/phone") phone else tools
+        val (status, body) = if (req.method == "POST") server.handle(req.body) else 405 to ""
         BridgeHttp.write(out, status, "application/json", body)
       }
       "/status" -> BridgeHttp.write(out, 200, "application/json", JSONObject(info()).toString())
       "/exec-raw" -> execRaw(req, out)
+      "/control" -> BridgeHttp.write(out, 200, "application/json", steer(req.body).toString())
       "/shutdown" -> {
         BridgeHttp.write(out, if (onShutdown == null) 404 else 200, "application/json", "{}")
         onShutdown?.invoke()
@@ -81,10 +91,30 @@ class BridgeServer(
     }
   }
 
+  /** The app's side of phone control: settings, the bar checking in, Stop, and answers. */
+  private fun steer(body: String): JSONObject {
+    val c = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
+    c.optJSONObject("set")?.let { control.configure(it) }
+    c.optJSONObject("engine")?.let { onEngine(it.getInt("port"), it.getString("password")) }
+    when (c.optString("do")) {
+      "stop" -> control.stop()
+      "resume" -> control.resume()
+      "finish" -> control.finish()
+    }
+    c.optJSONObject("answer")?.let { control.answer(it.getInt("id"), it.getString("value")) }
+    if (!c.has("bar")) return control.describe()
+    val b = c.optJSONArray("bar")
+    return control.barSeen(if (b == null) null else Box(b.getInt(0), b.getInt(1), b.getInt(2), b.getInt(3)))
+  }
+
   private fun execRaw(req: BridgeHttp.Request, out: OutputStream) {
     val type = "text/plain; charset=utf-8"
     if (req.method != "POST" || req.body.isBlank()) {
       BridgeHttp.write(out, 400, type, "Send the command as the POST body\n[exit:2]\n")
+      return
+    }
+    if (DeviceTools.injectsInput(req.body)) {
+      BridgeHttp.write(out, 403, type, "${DeviceTools.USE_PHONE_CONTROL}\n[exit:77]\n")
       return
     }
     if (!shell.ensureConnected()) {

@@ -1,0 +1,325 @@
+package expo.modules.standaloneruntime
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/** The assistant panel: talk or type, over whatever app is open. Closes itself when the agent starts using the screen. */
+class AssistantActivity : Activity() {
+  private lateinit var ui: PanelUi
+  private lateinit var status: TextView
+  private lateinit var request: TextView
+  private lateinit var reply: TextView
+  private lateinit var replyBox: ScrollView
+  private lateinit var input: EditText
+  private lateinit var action: ImageView
+  private lateinit var openApp: ImageView
+  private lateinit var fix: TextView
+  private var recognizer: SpeechRecognizer? = null
+  private var listening = false
+  private var byVoice = false
+  private var askedForMic = false
+  private val onState: (Assistant.State) -> Unit = ::render
+
+  override fun onCreate(saved: Bundle?) {
+    super.onCreate(saved)
+    ui = PanelUi(this)
+    setContentView(build())
+    Assistant.openPanel()
+    Assistant.listen(onState)
+    if (saved == null) begin(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    Assistant.openPanel()
+    begin(intent)
+  }
+
+  override fun onStart() {
+    super.onStart()
+    Assistant.panel = this
+  }
+
+  override fun onStop() {
+    if (Assistant.panel === this) Assistant.panel = null
+    stopListening()
+    super.onStop()
+  }
+
+  override fun onDestroy() {
+    Assistant.unlisten(onState)
+    recognizer?.destroy()
+    super.onDestroy()
+  }
+
+  private fun begin(intent: Intent) {
+    if (!AssistantConfig.phoneControl(this)) {
+      status.text = "Phone control is off"
+      fix.visibility = View.VISIBLE
+      return
+    }
+    fix.visibility = View.GONE
+    if (Assistant.state.phase != Assistant.Phase.WORKING && intent.getBooleanExtra(LISTEN, true)) listen()
+  }
+
+  // --- Layout ---
+
+  private fun build(): View {
+    val card = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      background = ui.shape(ui.card, 28, ui.line)
+      setPadding(ui.dp(18), ui.dp(10), ui.dp(10), ui.dp(12))
+      isClickable = true
+    }
+    status = ui.text(14f, ui.weak).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+    openApp = ui.icon(R.drawable.oc_open, "Open this chat in the app") { openInApp() }
+    card.addView(
+      LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(status, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(openApp, square())
+        addView(ui.icon(R.drawable.oc_close, "Close") { finish() }, square())
+      },
+    )
+    request = ui.text(18f, bold = true).apply { setPadding(0, ui.dp(2), ui.dp(8), ui.dp(6)) }
+    card.addView(request)
+    reply = ui.text(16f).apply { setTextIsSelectable(true); setLineSpacing(ui.dp(3).toFloat(), 1f) }
+    replyBox = object : ScrollView(this) {
+      override fun onMeasure(w: Int, h: Int) =
+        super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels * 2 / 5, View.MeasureSpec.AT_MOST))
+    }.apply { addView(reply); setPadding(0, 0, ui.dp(8), ui.dp(8)) }
+    card.addView(replyBox)
+    fix = ui.button("Turn on phone control", true) {
+      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("opencode://phone-control")).setPackage(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      finish()
+    }.apply { visibility = View.GONE }
+    card.addView(fix, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = ui.dp(10); marginEnd = ui.dp(8) })
+
+    input = EditText(this).apply {
+      hint = "Ask, or tell me what to do"
+      setTextColor(ui.strong)
+      setHintTextColor(ui.weak)
+      textSize = 16f
+      background = null
+      maxLines = 4
+      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+      setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+      imeOptions = EditorInfo.IME_ACTION_SEND
+      setPadding(ui.dp(16), ui.dp(10), ui.dp(4), ui.dp(10))
+      setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_SEND) { submit(); true } else false }
+      setOnFocusChangeListener { _, focused -> if (focused) stopListening() }
+      addTextChangedListener(object : android.text.TextWatcher {
+        override fun afterTextChanged(s: android.text.Editable?) = refresh()
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+      })
+    }
+    action = ui.icon(R.drawable.oc_mic, "Talk", Color.WHITE, ui.accent) { act() }
+    card.addView(
+      LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = ui.shape(ui.field, 26, ui.line)
+        addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(action, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)).apply { setMargins(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4)) })
+      },
+      LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { marginEnd = ui.dp(8) },
+    )
+
+    return FrameLayout(this).apply {
+      setOnClickListener { finish() }
+      addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)) })
+      // Above the keyboard and the navigation bar, on every version.
+      setOnApplyWindowInsetsListener { v, insets ->
+        if (Build.VERSION.SDK_INT >= 30) {
+          val i = insets.getInsets(WindowInsets.Type.ime() or WindowInsets.Type.systemBars())
+          v.setPadding(i.left, i.top, i.right, i.bottom)
+        } else {
+          @Suppress("DEPRECATION")
+          v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+        }
+        insets
+      }
+      if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+    }
+  }
+
+  private fun square() = LinearLayout.LayoutParams(ui.dp(44), ui.dp(44))
+
+  private fun render(s: Assistant.State) {
+    if (!listening) request.text = s.request
+    request.visibility = if (request.text.isEmpty()) View.GONE else View.VISIBLE
+    reply.text = if (s.phase == Assistant.Phase.FAILED) s.reply else AssistantMarkdown.render(s.reply)
+    replyBox.visibility = if (s.reply.isEmpty()) View.GONE else View.VISIBLE
+    if (!listening) {
+      status.text = when (s.phase) {
+        Assistant.Phase.IDLE -> "How can I help?"
+        Assistant.Phase.WORKING -> "Thinking…"
+        Assistant.Phase.DONE -> "Assistant"
+        Assistant.Phase.FAILED -> "That didn't work"
+      }
+    }
+    openApp.visibility = if (s.session == null) View.GONE else View.VISIBLE
+    refresh()
+  }
+
+  /** One round button: send what is typed, stop what is running, else talk. */
+  private fun refresh() {
+    val (icon, label) = when {
+      input.text.isNotBlank() -> R.drawable.oc_send to "Send"
+      listening || Assistant.state.phase == Assistant.Phase.WORKING -> R.drawable.oc_stop to "Stop"
+      else -> R.drawable.oc_mic to "Talk"
+    }
+    action.setImageResource(icon)
+    action.contentDescription = label
+  }
+
+  private fun act() {
+    when {
+      input.text.isNotBlank() -> submit()
+      listening -> { recognizer?.stopListening() }
+      Assistant.state.phase == Assistant.Phase.WORKING -> Assistant.stop(this)
+      else -> listen()
+    }
+  }
+
+  private fun submit() {
+    val text = input.text.toString().trim()
+    if (text.isEmpty()) return
+    byVoice = false
+    input.setText("")
+    (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
+    input.clearFocus()
+    Assistant.send(this, text, aloud = false)
+  }
+
+  private fun openInApp() {
+    val session = Assistant.state.session ?: return
+    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("opencode://session/$session")).setPackage(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    finish()
+  }
+
+  // --- Voice ---
+
+  private fun listen() {
+    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+      if (askedForMic) say("Allow the microphone to talk, or type instead") else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+      askedForMic = true
+      return
+    }
+    if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+      say("This phone has no voice typing. You can type instead")
+      return
+    }
+    Assistant.hush()
+    val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { recognizer = it; it.setRecognitionListener(ears) }
+    listening = true
+    byVoice = true
+    request.text = ""
+    request.visibility = View.GONE
+    replyBox.visibility = View.GONE
+    status.text = "Listening…"
+    refresh()
+    r.startListening(
+      Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true),
+    )
+  }
+
+  private fun say(message: String) {
+    status.text = message
+  }
+
+  private fun stopListening() {
+    if (!listening) return
+    listening = false
+    action.scaleX = 1f
+    action.scaleY = 1f
+    recognizer?.cancel()
+    render(Assistant.state)
+  }
+
+  override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
+    if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) listen() else say("You can type instead")
+  }
+
+  private val ears = object : RecognitionListener {
+    private fun best(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+
+    override fun onPartialResults(partial: Bundle?) {
+      val words = best(partial)
+      if (words.isEmpty() || !listening) return
+      request.text = words
+      request.visibility = View.VISIBLE
+    }
+
+    override fun onResults(results: Bundle?) {
+      if (!listening) return
+      val words = best(results)
+      listening = false
+      action.scaleX = 1f
+      action.scaleY = 1f
+      if (words.isBlank()) { render(Assistant.state); say("I didn't catch that"); return }
+      Assistant.send(this@AssistantActivity, words, aloud = byVoice)
+    }
+
+    override fun onError(error: Int) {
+      if (!listening) return
+      stopListening()
+      say(
+        when (error) {
+          SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "I didn't hear anything. Tap the microphone to try again"
+          SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice typing needs internet right now. You can type instead"
+          SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Voice typing isn't allowed to use the microphone"
+          else -> "Voice typing stopped. Tap the microphone to try again"
+        },
+      )
+    }
+
+    override fun onRmsChanged(rms: Float) {
+      if (!listening) return
+      val scale = 1f + (rms.coerceIn(0f, 10f) / 10f) * 0.15f
+      action.scaleX = scale
+      action.scaleY = scale
+    }
+
+    override fun onReadyForSpeech(p: Bundle?) = Unit
+    override fun onBeginningOfSpeech() = Unit
+    override fun onBufferReceived(b: ByteArray?) = Unit
+    override fun onEndOfSpeech() = Unit
+    override fun onEvent(type: Int, p: Bundle?) = Unit
+  }
+
+  companion object {
+    private const val LISTEN = "listen"
+
+    fun intent(context: Context, listen: Boolean): Intent =
+      Intent(context, AssistantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(LISTEN, listen)
+
+    fun open(context: Context, listen: Boolean = true) = context.startActivity(intent(context, listen))
+  }
+}

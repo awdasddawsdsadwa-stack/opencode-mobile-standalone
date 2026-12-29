@@ -817,6 +817,12 @@ function createV2Client(config: ClientConfig) {
         })
       },
 
+      /** Ids of every chat the engine is working on right now. */
+      running: async (): Promise<string[]> => {
+        const body = await request<{ data: Record<string, unknown> }>(config, "/api/session/active")
+        return Object.keys(body.data ?? {})
+      },
+
       // v2 replaces abort with interrupt (POST returns {interrupted}).
       abort: async (sessionID: string): Promise<boolean> => {
         const body = await request<{ interrupted?: boolean }>(config, `/api/session/${sessionID}/interrupt`, {

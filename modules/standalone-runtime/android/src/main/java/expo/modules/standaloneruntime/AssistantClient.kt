@@ -1,0 +1,156 @@
+package expo.modules.standaloneruntime
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Base64
+
+/**
+ * The few engine calls the assistant panel makes, for opencode 1.x and 2.x.
+ * No Android APIs.
+ */
+class AssistantClient(private val base: String, password: String, private val directory: String) {
+  class Failed(message: String) : Exception(message)
+
+  /** [done] means the agent has stopped working on the last message. */
+  class Progress(val reply: String, val done: Boolean, val error: String?)
+
+  private val auth = "Basic " + Base64.getEncoder().encodeToString("opencode:$password".toByteArray())
+  private var v2: Boolean? = null
+
+  /** True once the engine answers. */
+  fun ready(): Boolean {
+    if (v2 != null) return true
+    // Each version answers the other's address too, with a web page. Only JSON counts.
+    fun answers(path: String) = runCatching { JSONObject(call("GET", path, null, 2_000)) }.isSuccess
+    if (answers("/api/info")) { v2 = true; return true }
+    if (answers("/global/health")) { v2 = false; return true }
+    return false
+  }
+
+  fun create(model: JSONObject?): String = if (v2 == true) {
+    val body = JSONObject().put("agent", AGENT)
+    if (directory.isNotEmpty()) body.put("location", JSONObject().put("directory", directory))
+    model?.let {
+      val ref = JSONObject().put("providerID", it.getString("providerID")).put("id", it.getString("modelID"))
+      it.optString("variant").takeIf { v -> v.isNotEmpty() }?.let { v -> ref.put("variant", v) }
+      body.put("model", ref)
+    }
+    JSONObject(call("POST", "/api/session", body)).getJSONObject("data").getString("id")
+  } else {
+    JSONObject(call("POST", scoped("/session"), JSONObject())).getString("id")
+  }
+
+  fun send(session: String, text: String, model: JSONObject?) {
+    if (v2 == true) {
+      call("POST", "/api/session/$session/prompt", JSONObject().put("text", text))
+      return
+    }
+    val body = JSONObject().put("agent", AGENT)
+      .put("parts", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+    model?.let { body.put("model", JSONObject().put("providerID", it.getString("providerID")).put("modelID", it.getString("modelID"))) }
+    model?.optString("variant")?.takeIf { it.isNotEmpty() }?.let { body.put("variant", it) }
+    call("POST", scoped("/session/$session/prompt_async"), body)
+  }
+
+  fun stop(session: String) {
+    if (v2 == true) call("POST", "/api/session/$session/interrupt", JSONObject()) else call("POST", scoped("/session/$session/abort"), JSONObject())
+  }
+
+  class Chat(val title: String, val isSubagent: Boolean)
+
+  fun about(session: String): Chat {
+    val s = if (v2 == true) JSONObject(call("GET", "/api/session/$session", null)).getJSONObject("data") else JSONObject(call("GET", scoped("/session/$session"), null))
+    fun text(name: String) = if (s.isNull(name)) "" else s.optString(name)
+    // 1.x names a chat after its date until it has a real title.
+    return Chat(text("title").takeUnless { it.startsWith("New session") }.orEmpty(), text("parentID").isNotEmpty())
+  }
+
+  fun progress(session: String): Progress {
+    if (v2 == true) {
+      val busy = JSONObject(call("GET", "/api/session/active", null)).optJSONObject("data")?.has(session) == true
+      return readV2(JSONObject(call("GET", "/api/session/$session/message?order=desc&limit=20", null)).getJSONArray("data"), busy)
+    }
+    val busy = JSONObject(call("GET", scoped("/session/status"), null)).optJSONObject(session)?.optString("type").let { it != null && it != "idle" }
+    return readV1(JSONArray(call("GET", scoped("/session/$session/message?limit=20"), null)), busy)
+  }
+
+  private fun scoped(path: String): String =
+    if (directory.isEmpty()) path else path + (if ('?' in path) "&" else "?") + "directory=" + URLEncoder.encode(directory, "UTF-8")
+
+  private fun call(method: String, path: String, body: JSONObject?, timeoutMs: Int = 15_000): String {
+    val c = URL(base + path).openConnection() as HttpURLConnection
+    try {
+      c.requestMethod = method
+      c.connectTimeout = timeoutMs
+      c.readTimeout = timeoutMs
+      c.setRequestProperty("Authorization", auth)
+      if (body != null) {
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+      }
+      val code = c.responseCode
+      val text = (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+      if (code !in 200..299) throw Failed("The engine answered $code: ${errorText(text)}")
+      return text
+    } finally {
+      c.disconnect()
+    }
+  }
+
+  companion object {
+    const val AGENT = "phone"
+
+    private fun errorText(body: String) = runCatching { message(JSONObject(body)) }.getOrNull() ?: body.take(200)
+
+    private fun message(e: JSONObject?): String? =
+      e?.optString("message")?.takeIf { it.isNotEmpty() } ?: e?.optJSONObject("data")?.optString("message")?.takeIf { it.isNotEmpty() } ?: e?.optString("name")?.takeIf { it.isNotEmpty() }
+
+    private fun texts(parts: JSONArray?): String = (0 until (parts?.length() ?: 0)).mapNotNull { parts!!.optJSONObject(it) }
+      .filter { it.optString("type") == "text" && !it.optBoolean("synthetic") }.joinToString("") { it.optString("text") }.trim()
+
+    /** Newest first. Only the last thing said since the user's message counts as the reply. */
+    fun readV2(messages: JSONArray, busy: Boolean): Progress {
+      for (i in 0 until messages.length()) {
+        val m = messages.getJSONObject(i)
+        when (m.optString("type")) {
+          "user" -> return Progress("", false, null)
+          "assistant" -> {
+            val finished = m.optJSONObject("time")?.has("completed") == true || m.has("error")
+            return Progress(texts(m.optJSONArray("content")), !busy && finished, m.optJSONObject("error")?.let { message(it) ?: "Something went wrong." })
+          }
+        }
+      }
+      return Progress("", false, null)
+    }
+
+    /** Oldest first. */
+    fun readV1(messages: JSONArray, busy: Boolean): Progress {
+      val last = messages.optJSONObject(messages.length() - 1) ?: return Progress("", false, null)
+      val info = last.getJSONObject("info")
+      if (info.optString("role") != "assistant") return Progress("", false, null)
+      val finished = info.optJSONObject("time")?.has("completed") == true || info.has("error")
+      return Progress(texts(last.optJSONArray("parts")), !busy && finished, info.optJSONObject("error")?.let { message(it) ?: "Something went wrong." })
+    }
+
+    /** What to say out loud: no markdown, no code, no links, and not a whole essay. */
+    fun speakable(markdown: String): String {
+      val plain = markdown
+        .replace(Regex("```.*?(```|$)", RegexOption.DOT_MATCHES_ALL), " ")
+        .replace(Regex("""\[([^\]]+)]\([^)]*\)"""), "$1")
+        .replace(Regex("""https?://\S+"""), "a link")
+        .replace(Regex("""(?m)^\s*([#>*-]+|\d+\.)\s+"""), "")
+        .replace(Regex("[*_`~|]"), "")
+        .replace(Regex("""[ \t]*\n+[ \t]*"""), "\n").trim()
+      if (plain.length <= MAX_SPOKEN) return plain
+      val cut = plain.take(MAX_SPOKEN)
+      val end = cut.lastIndexOfAny(charArrayOf('.', '!', '?', '\n', '。'))
+      return if (end > MAX_SPOKEN / 3) cut.take(end + 1) else cut.substringBeforeLast(' ')
+    }
+
+    private const val MAX_SPOKEN = 500
+  }
+}

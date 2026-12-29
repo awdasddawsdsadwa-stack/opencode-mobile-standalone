@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.system.Os
 import java.io.File
+import org.json.JSONObject
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -32,6 +33,7 @@ class OpenCodeServerService : Service() {
 
     // Must stay in step with AdbShellBridgeServer.BRIDGE_PORT.
     private const val BRIDGE_MCP_URL = "http://127.0.0.1:4097/mcp"
+    private const val PHONE_MCP_URL = "http://127.0.0.1:4097/phone"
     private const val ADB_HOME = "/data/local/tmp/opencode-home"
     private const val CHANNEL_ID = "opencode_local_server"
     private const val NOTIFICATION_ID = 40961
@@ -74,6 +76,8 @@ class OpenCodeServerService : Service() {
       File(context.filesDir, "workspace").apply { mkdirs() }.absolutePath
 
     private fun tokenFile(context: Context) = File(homeDir(context), ".bridge-token")
+
+    fun bridgeToken(context: Context): String = AgentEnvironment.loadOrCreateToken(tokenFile(context))
 
     /** Environment for anything we launch in the app sandbox: server, terminal, one-off commands. */
     fun sandboxEnv(context: Context): Map<String, String> = AgentEnvironment.environment(
@@ -203,6 +207,10 @@ class OpenCodeServerService : Service() {
       useAdb = intent.getBooleanExtra(EXTRA_USE_ADB, false),
       password = password,
     )
+    // The assistant panel starts the engine by itself when the app isn't running.
+    AssistantConfig.update(this) {
+      it.put("port", port).put("password", password).put("workDir", launch.workDir).put("proxy", launch.proxyUrl.orEmpty()).put("useAdb", launch.useAdb)
+    }
     executor.execute { start(launch) }
     // Redeliver, not sticky: a sticky restart arrives without the password and settings.
     return START_REDELIVER_INTENT
@@ -213,7 +221,21 @@ class OpenCodeServerService : Service() {
     if (watchdog != null) return
     watchdog = Executors.newSingleThreadScheduledExecutor().apply {
       scheduleWithFixedDelay({ runCatching { AdbShellBridgeServer.start(bridgeToken) } }, 30, 30, TimeUnit.SECONDS)
+      // A helper that restarted no longer knows where the engine is.
+      scheduleWithFixedDelay({ runCatching { followEngine() } }, 5, 20, TimeUnit.SECONDS)
     }
+  }
+
+  private val watcher = AgentWatcher { AgentAlerts.post(this, it) }
+
+  /** The helper reports what the agent does, since Android may pause this app. Without one, do it from here. */
+  private fun followEngine() {
+    val config = AssistantConfig.read(this)
+    val password = config.optString("password")
+    if (!running || password.isEmpty()) return
+    val port = config.optInt("port", 4096)
+    val told = Assistant.control(this, JSONObject().put("engine", JSONObject().put("port", port).put("password", password)))
+    if (told == null || ShellHelper.ping(bridgeToken(this)) == null) watcher.watch(port, password)
   }
 
   private fun startInForeground(port: Int) {
@@ -244,9 +266,13 @@ class OpenCodeServerService : Service() {
     val sdcard = File(home, "sdcard")
     if (!sdcard.exists()) link("/sdcard", sdcard)
 
+    val phoneControl = AssistantConfig.phoneControl(this)
+    val phoneAgent = File(config, "agents/${AssistantClient.AGENT}.md")
+    if (!phoneControl) phoneAgent.delete() else if (!phoneAgent.isFile || phoneAgent.readText() != AgentEnvironment.phoneAgent()) AgentEnvironment.writeAtomic(phoneAgent, AgentEnvironment.phoneAgent())
+
     val configFile = File(config, "opencode.json")
     val existing = if (configFile.exists()) configFile.readText() else null
-    when (val merged = AgentEnvironment.mergeConfig(existing, BRIDGE_MCP_URL, AgentEnvironment.loadOrCreateToken(tokenFile(this)))) {
+    when (val merged = AgentEnvironment.mergeConfig(existing, BRIDGE_MCP_URL, bridgeToken(this), if (phoneControl) PHONE_MCP_URL else null)) {
       is AgentEnvironment.ConfigResult.Write -> AgentEnvironment.writeAtomic(configFile, merged.content)
       is AgentEnvironment.ConfigResult.Invalid ->
         appendLog("[warn] opencode.json could not be read (${merged.reason}). It was left alone; device tools stay off until it is fixed.")

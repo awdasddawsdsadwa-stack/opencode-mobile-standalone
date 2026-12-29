@@ -1,0 +1,121 @@
+package expo.modules.standaloneruntime
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import java.util.concurrent.Executors
+
+/**
+ * Notifications from the agent. The helper starts this for each one, which
+ * also wakes the app if Android paused it. While there is no helper, the
+ * engine service calls [post] itself.
+ */
+class AgentAlerts : Service() {
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    fun text(name: String) = intent?.getStringExtra(name).orEmpty()
+    val alert = Alert(text("kind"), text("session"), text("text"), text("directory"))
+    work.execute {
+      runCatching { show(applicationContext, alert) }
+      stopSelf(startId)
+    }
+    return START_NOT_STICKY
+  }
+
+  companion object {
+    private const val CHANNEL = "agent_updates"
+    private val work = Executors.newSingleThreadExecutor()
+    private val recent = HashMap<String, Long>()
+
+    /** For the helper: a command that hands [a] to this service. */
+    fun command(packageName: String, a: Alert): String {
+      val q = DeviceTools.Companion::quote
+      return "am startservice -n ${q("$packageName/${AgentAlerts::class.java.name}")} --es kind ${q(a.kind)} --es session ${q(a.session)} " +
+        (if (a.text.isEmpty()) "" else "--es text ${q(a.text)} ") + (if (a.directory.isEmpty()) "" else "--es directory ${q(a.directory)}")
+    }
+
+    fun post(context: Context, a: Alert) {
+      val app = context.applicationContext
+      work.execute { runCatching { show(app, a) } }
+    }
+
+    /** Runs off the main thread: it asks the engine for the chat's title and reply. */
+    private fun show(app: Context, a: Alert) {
+      val config = AssistantConfig.read(app)
+      if (config.optJSONObject("alerts")?.optBoolean(a.kind, true) == false) return
+      if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+      if (onScreen()) return
+      // The panel or the bar is already telling them.
+      if (a.session == Assistant.state.session && (Assistant.panel != null || a.kind == "completed" || a.kind == "errors")) return
+      // The helper and the engine service can both report the same thing, and 1.x says "idle" twice.
+      val key = "${a.kind}/${a.session}/${a.text}"
+      val now = System.currentTimeMillis()
+      if (now - (recent[key] ?: 0) < 5_000) return
+      recent[key] = now
+
+      val client = AssistantClient("http://127.0.0.1:${config.optInt("port", 4096)}", config.optString("password"), a.directory)
+      val chat = if (client.ready()) runCatching { client.about(a.session) }.getOrNull() else null
+      // The agent's own helpers finish all the time; only the chat itself is news.
+      if (chat?.isSubagent == true && (a.kind == "completed" || a.kind == "errors")) return
+      val title = chat?.title.orEmpty()
+      var body = a.text
+      if (a.kind == "completed") {
+        val p = runCatching { client.progress(a.session) }.getOrNull()
+        // Failed runs end too, and were already reported. Stopped ones need no news.
+        if (p?.error != null || p?.done == false) return
+        body = AssistantClient.speakable(p?.reply.orEmpty())
+      }
+      val heading = when (a.kind) {
+        "completed" -> title.ifEmpty { "Finished" }
+        "questions" -> "Question" + if (title.isEmpty()) "" else " · $title"
+        "permissions" -> "Needs your OK" + if (title.isEmpty()) "" else " · $title"
+        else -> "Something went wrong" + if (title.isEmpty()) "" else " · $title"
+      }
+      val fallback = when (a.kind) {
+        "completed" -> "Finished"
+        "questions" -> "The assistant has a question"
+        "permissions" -> "A tool needs your approval"
+        else -> "Open the chat to see what happened"
+      }
+      notify(app, a.session, heading, body.ifBlank { fallback })
+    }
+
+    private fun onScreen(): Boolean {
+      val me = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+      return me.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private fun notify(app: Context, session: String, title: String, body: String) {
+      val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
+        manager.createNotificationChannel(
+          NotificationChannel(CHANNEL, "Finished, questions and problems", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
+        )
+      }
+      val open = Intent(Intent.ACTION_VIEW, Uri.parse("opencode://session/$session")).setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      val tap = PendingIntent.getActivity(app, session.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+      val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(app).setPriority(Notification.PRIORITY_HIGH)
+      manager.notify(
+        session, 1,
+        builder.setSmallIcon(R.drawable.oc_chat).setContentTitle(title).setContentText(body)
+          .setStyle(Notification.BigTextStyle().bigText(body)).setColor(0xFFB8532E.toInt())
+          .setContentIntent(tap).setAutoCancel(true).setCategory(Notification.CATEGORY_MESSAGE).build(),
+      )
+    }
+
+    /** The user is looking at this chat now. */
+    fun clear(context: Context, session: String) =
+      (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(session, 1)
+  }
+}

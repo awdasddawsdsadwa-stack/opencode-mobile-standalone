@@ -52,6 +52,8 @@ const KINDS: Record<string, ToolKind> = {
 }
 
 export const DEVICE_SERVER = "android_device"
+/** Phone control: looking at the screen and touching it. */
+export const PHONE_SERVER = "phone"
 
 type Fields = Record<string, unknown>
 
@@ -85,9 +87,9 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim()
 }
 
-/** Device tools called by a 2.x `execute` script, e.g. ["device_shell"]. */
+/** Phone tools called by a 2.x `execute` script, e.g. ["device_shell"]. */
 export function deviceCallsIn(code: string): string[] {
-  const calls = code.matchAll(/tools\s*(?:\.\s*android_device|\[\s*["']android_device["']\s*\])\s*(?:\.\s*(\w+)|\[\s*["'](\w+)["']\s*\])/g)
+  const calls = code.matchAll(/tools\s*(?:\.\s*(?:android_device|phone)|\[\s*["'](?:android_device|phone)["']\s*\])\s*(?:\.\s*(\w+)|\[\s*["'](\w+)["']\s*\])/g)
   return [...new Set([...calls].map((m) => m[1] ?? m[2]))]
 }
 
@@ -95,6 +97,10 @@ const DEVICE_TARGETS: Record<string, string> = {
   device_status: "phone status",
   device_screenshot: "screenshot",
   device_logcat: "logs",
+  setup: "getting ready",
+  screen: "looking",
+  steps: "several steps",
+  ask: "asking you",
 }
 
 export function toolInfo(part: Part): ToolInfo {
@@ -104,10 +110,12 @@ export function toolInfo(part: Part): ToolInfo {
   const error = toolError(part)
 
   // 1.x prefixes MCP tools with the server name.
-  const direct = name.startsWith(`${DEVICE_SERVER}_`) ? [name.slice(DEVICE_SERVER.length + 1)] : []
-  const calls = name === "execute" ? deviceCallsIn(stringField(input, "code") ?? "") : direct
+  const server = [DEVICE_SERVER, PHONE_SERVER].find((s) => name.startsWith(`${s}_`))
+  const code = stringField(input, "code") ?? ""
+  const calls = name === "execute" ? deviceCallsIn(code) : server ? [name.slice(server.length + 1)] : []
   if (calls.length > 0) {
-    const detail = stringField(input, "command", "path", "package") ?? DEVICE_TARGETS[calls[0]] ?? calls[0].replace(/^device_/, "").replace(/_/g, " ")
+    const app = calls[0] === "open" ? (stringField(input, "app", "url") ?? code.match(/\b(?:app|url)["']?\s*:\s*["'`]([^"'`]+)/)?.[1]) : undefined
+    const detail = (app && `open ${app}`) ?? stringField(input, "command", "path", "package") ?? DEVICE_TARGETS[calls[0]] ?? calls[0].replace(/^device_/, "").replace(/_/g, " ")
     return { kind: "device", target: oneLine(detail), status, error }
   }
 

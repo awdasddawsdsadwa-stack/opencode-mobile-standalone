@@ -18,6 +18,24 @@ class StandaloneRuntimeModule : Module() {
   private fun ctx(): Context =
     appContext.reactContext ?: throw IllegalStateException("React context unavailable")
 
+  private fun isDefaultAssistant(app: Context) =
+    Build.VERSION.SDK_INT >= 29 && (app.getSystemService(Context.ROLE_SERVICE) as android.app.role.RoleManager).isRoleHeld(ASSISTANT_ROLE)
+
+  private fun phoneControl(): Map<String, Any?> {
+    val app = ctx()
+    val saved = AssistantConfig.read(app)
+    val live = Assistant.control(app, JSONObject().put("set", JSONObject().put("model", AssistantConfig.modelKey(saved))))
+    return mapOf(
+      "enabled" to saved.optBoolean("phoneControl"),
+      // The helper keeps its own copy, which it loses if the phone's temporary folder is cleared.
+      "ready" to (live?.optBoolean("enabled") == true && Settings.canDrawOverlays(app)),
+      "helper" to (live != null),
+      "vision" to live?.opt("vision")?.takeIf { it is Boolean },
+      "speak" to saved.optBoolean("speak", true),
+      "isDefaultAssistant" to isDefaultAssistant(app),
+    )
+  }
+
   override fun definition() = ModuleDefinition {
     Name("StandaloneRuntime")
 
@@ -91,8 +109,89 @@ class StandaloneRuntimeModule : Module() {
       }
     }
 
-    AsyncFunction("setAgentBusy") { busy: Boolean ->
-      OpenCodeServerService.setAgentBusy(ctx(), busy)
+    AsyncFunction("setAgentBusy") Coroutine { busy: Boolean ->
+      withContext(Dispatchers.IO) {
+        OpenCodeServerService.setAgentBusy(ctx(), busy)
+        // The chat is done, so the bar over other apps has nothing left to show.
+        if (!busy && AssistantConfig.phoneControl(ctx()) && Assistant.state.phase != Assistant.Phase.WORKING) Assistant.control(ctx(), JSONObject().put("do", "finish"))
+      }
+    }
+
+    // --- Phone control ---
+
+    AsyncFunction("getPhoneControl") Coroutine { ->
+      withContext(Dispatchers.IO) { phoneControl() }
+    }
+
+    /** Turning it on also allows drawing over other apps, which the bar with the Stop button needs. */
+    AsyncFunction("setPhoneControl") Coroutine { on: Boolean ->
+      withContext(Dispatchers.IO) {
+        val app = ctx()
+        if (on) {
+          check(AdbShellManager.ensureConnected()) { "Turn on phone access first" }
+          val res = AdbShellManager.exec("appops set ${app.packageName} SYSTEM_ALERT_WINDOW allow", 20)
+          check(Settings.canDrawOverlays(app)) { "Android didn't allow drawing over other apps. ${DeviceTools.formatResult(res).trim()}" }
+        }
+        val reply = Assistant.control(app, JSONObject().put("do", if (on) "resume" else "stop").put("set", JSONObject().put("enabled", on)))
+        check(!on || reply != null) { "Phone access is still starting. Try again in a few seconds." }
+        AssistantConfig.update(app) { it.put("phoneControl", on) }
+        phoneControl()
+      }
+    }
+
+    /** Which model and project the assistant uses, and whether it talks. Only the given keys change. */
+    AsyncFunction("setAssistantOptions") Coroutine { json: String ->
+      withContext(Dispatchers.IO) {
+        val change = JSONObject(json)
+        AssistantConfig.update(ctx()) { saved -> listOf("model", "directory", "speak", "alerts").filter { change.has(it) }.forEach { saved.put(it, change.get(it)) } }
+      }
+    }
+
+    /** A chat in the app is about to use the phone: an earlier Stop is over, and this is the model to test. */
+    AsyncFunction("preparePhoneControl") Coroutine { model: String ->
+      withContext(Dispatchers.IO) { Assistant.control(ctx(), JSONObject().put("do", "resume").put("set", JSONObject().put("model", model))) != null }
+    }
+
+    AsyncFunction("forgetPhoneVision") Coroutine { ->
+      withContext(Dispatchers.IO) {
+        Assistant.control(ctx(), JSONObject().put("set", JSONObject().put("forgetVision", true)))
+        phoneControl()
+      }
+    }
+
+    AsyncFunction("clearAlert") { session: String ->
+      AgentAlerts.clear(ctx(), session)
+    }
+
+    AsyncFunction("openAssistant") { listen: Boolean ->
+      AssistantActivity.open(ctx(), listen)
+    }
+
+    /** True when it is done. False when Android's own settings page was opened instead. */
+    AsyncFunction("makeDefaultAssistant") Coroutine { ->
+      withContext(Dispatchers.IO) {
+        val app = ctx()
+        if (Build.VERSION.SDK_INT >= 29 && AdbShellManager.ensureConnected()) {
+          AdbShellManager.exec("cmd role add-role-holder $ASSISTANT_ROLE ${app.packageName}", 20)
+          if (isDefaultAssistant(app)) return@withContext true
+        }
+        app.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        false
+      }
+    }
+
+    /** Asks Android to add the quick settings button. False when this version can't. */
+    AsyncFunction("addAssistantTile") {
+      if (Build.VERSION.SDK_INT < 33) {
+        false
+      } else {
+        val app = ctx()
+        (app.getSystemService(Context.STATUS_BAR_SERVICE) as android.app.StatusBarManager).requestAddTileService(
+          android.content.ComponentName(app, AssistantTile::class.java), app.getString(R.string.oc_assistant),
+          android.graphics.drawable.Icon.createWithResource(app, R.drawable.oc_mic), app.mainExecutor,
+        ) { }
+        true
+      }
     }
 
     // --- Workspaces ---
@@ -308,5 +407,9 @@ class StandaloneRuntimeModule : Module() {
         AdbShellManager.pullFile(remotePath, localPath)
       }
     }
+  }
+
+  private companion object {
+    const val ASSISTANT_ROLE = "android.app.role.ASSISTANT"
   }
 }

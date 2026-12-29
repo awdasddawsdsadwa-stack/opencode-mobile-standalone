@@ -83,7 +83,8 @@
       "providersHint": "所用模型的 API 密钥",
       "phoneAccessHint": "允许助手使用应用、日志和共享文件",
       "extensionsHint": "MCP 服务器和技能",
-      "serversHint": "连接到其他电脑上的 opencode"
+      "serversHint": "连接到其他电脑上的 opencode",
+      "phoneControlHint": "通过语音或聊天，让助手查看屏幕、点击和输入"
     }
   },
   "session": {
@@ -547,7 +548,9 @@
     "phoneAccess": "手机访问",
     "extensions": "工具与技能",
     "engine": "本机引擎",
-    "thisPhone": "本机"
+    "thisPhone": "本机",
+    "phoneControl": "手机控制",
+    "talk": "与助手对话"
   },
   "sidebar": {
     "search": "搜索对话",

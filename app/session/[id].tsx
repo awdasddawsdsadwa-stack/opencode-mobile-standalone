@@ -41,7 +41,8 @@ import {
   type Attachment,
 } from "../../src/components/chat"
 import { useSessions } from "../../src/stores/sessions"
-import { useEvents, refreshPending } from "../../src/stores/events"
+import StandaloneRuntime from "../../modules/standalone-runtime"
+import { useEvents, refreshPending, resyncStatuses } from "../../src/stores/events"
 import { useConnections } from "../../src/stores/connections"
 import { useAuth } from "../../src/stores/auth"
 import { useCatalog } from "../../src/stores/catalog"
@@ -571,6 +572,9 @@ export default function SessionScreen() {
         const connState = useConnections.getState()
         const c = directory ? (connState.clientForDirectory(directory) ?? connState.client) : connState.client
         if (c) refreshPending(c, id)
+        // It may have been working since before the app was opened.
+        void resyncStatuses()
+        void StandaloneRuntime?.clearAlert(id).catch(() => {})
       })
     }, [id, directory]),
   )

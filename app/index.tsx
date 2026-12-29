@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router"
+import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import type BottomSheet from "@gorhom/bottom-sheet"
 import { BUILTIN_COMMANDS, Composer, ComposerPickers, DirectoryBrowserSheet, useComposerSheets, useKeyboardInset, type Attachment } from "../src/components/chat"
 import { WorkspaceSheet } from "../src/components/workspace/WorkspaceSheet"
-import { Button, Notice, type IconName } from "../src/components/ui"
+import { Button, IconButton, Notice, type IconName } from "../src/components/ui"
 import type { Theme } from "../src/lib/theme"
 import { keyboardVerticalOffset } from "../src/lib/keyboard-offset"
 import { nameOf } from "../src/lib/path-utils"
+import StandaloneRuntime from "../modules/standalone-runtime"
+import { useAssistant } from "../src/stores/assistant"
 import { useAuth } from "../src/stores/auth"
 import { useCatalog } from "../src/stores/catalog"
 import { BUILT_IN_ID, useConnections } from "../src/stores/connections"
@@ -54,6 +56,7 @@ export default function HomeScreen() {
   const engineError = useStandalone((c) => c.error)
   const backgroundAllowed = useStandalone((c) => c.backgroundAllowed)
   const backgroundAsked = useStandalone((c) => c.backgroundAsked)
+  const phoneControl = useAssistant((c) => c.status?.ready ?? false)
   const authError = useEvents((c) => c.authError)
 
   const onPhone = !connection || connection.id === BUILT_IN_ID
@@ -117,6 +120,9 @@ export default function HomeScreen() {
 
   return (
     <>
+      <Stack.Screen
+        options={{ headerRight: phoneControl ? () => <IconButton icon="mic-circle-outline" label={t("app.talk")} onPress={() => void StandaloneRuntime?.openAssistant(true)} testID="open-assistant" /> : undefined }}
+      />
       <KeyboardAvoidingView
         style={s.screen}
         behavior={Platform.OS === "ios" ? "padding" : undefined}

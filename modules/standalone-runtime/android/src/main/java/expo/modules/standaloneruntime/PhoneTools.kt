@@ -1,0 +1,487 @@
+package expo.modules.standaloneruntime
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Base64
+
+class Picture(val jpeg: ByteArray)
+
+class AppInfo(val label: String, val packageName: String, val component: String)
+
+/** The phone's screen and touch input, as an interface so the tools can be tested without a phone. */
+interface PhoneScreen {
+  /** Null when the screen can be used, else why not. */
+  fun blocked(): String?
+  fun snapshot(): Snapshot
+  /** The screen scaled by [scale]. Null when Android won't allow it. */
+  fun picture(scale: Double): Picture?
+  fun perform(gesture: Gesture)
+  /** Act on a node without touching the screen, for one that is covered. */
+  fun click(node: UiNode): Boolean
+  fun setText(node: UiNode, text: String): Boolean
+  fun key(name: String): Boolean
+  fun submit(node: UiNode?): Boolean
+  fun apps(): List<AppInfo>
+  fun openApp(app: AppInfo)
+  fun openLink(url: String): String?
+  /** Wait until the screen stops changing. */
+  fun settle(quietMs: Long, timeoutMs: Long)
+}
+
+/**
+ * MCP server for using the phone the way a person does. Each action answers
+ * with the screen it led to, which saves the model a round trip per step: its
+ * thinking time, not the phone, is what makes this slow.
+ */
+class PhoneTools(
+  private val screen: PhoneScreen?,
+  private val state: ControlState,
+  private val ownPackage: String,
+  private val showBar: () -> Unit,
+) : McpTools("phone", INSTRUCTIONS) {
+
+  companion object {
+    /** Long side of the picture. Text stays readable and the image stays around 60 KB. */
+    const val PICTURE_SIDE = 1200
+    val KEYS = listOf(
+      "back", "home", "recents", "enter", "notifications", "quick_settings", "volume_up", "volume_down", "mute",
+      "play_pause", "next_track", "previous_track", "camera", "lock", "delete", "tab",
+    )
+    val GESTURES = listOf("zoom_in", "zoom_out", "rotate", "drag", "swipe", "fingers")
+    private val LINKS = Regex("""^(https?|tel|sms|smsto|mailto|geo|market):""", RegexOption.IGNORE_CASE)
+
+    val INSTRUCTIONS = """
+Use this Android phone by looking at the screen and touching it. Call setup({}) first, once.
+Every action returns the new screen, so don't call screen after it. Arguments ending in ? are optional.
+- setup({code?, retest?})
+- screen({})
+- open({app?, url?})  an app by name, or a link (https, tel, sms, mailto, geo)
+- tap({element?, x?, y?, times?, hold?})  element is a number from the last screen; x,y are only for things without one. times: 2 is a double tap
+- type({text, element?, append?, submit?})
+- swipe({direction, element?})  up shows what is further down
+- gesture({kind, element?, x?, y?, to_x?, to_y?, degrees?, count?, fingers?, ms?})  zoom_in, zoom_out, rotate, drag (press, hold, move), swipe (free, count fingers), or fingers: [[[x,y],[x,y]], ...], one path per finger, for anything else
+- key({name})  ${KEYS.joinToString(", ")}
+- wait({seconds})
+- ask({question, options?})  asks the user and waits
+- steps({steps:[{tool, ...arguments}]})  several actions in a row when you already know them. Element numbers must come from the last screen, so only the first step may use one.
+""".trim()
+
+    private const val OFF = "Phone control is off. Ask the user to turn on Settings > Phone control."
+    private const val NO_HELPER = "Phone control needs phone access, which is not running. Ask the user to open Settings > Phone access and turn it on."
+    private const val NO_BAR =
+      "The bar with the Stop button could not be shown, and phone control doesn't run without it. Ask the user to open Settings > Phone control and turn it off and on again."
+  }
+
+  private var last: ScreenText? = null
+  private var code: String? = null
+  private var tries = 0
+
+  private fun int(args: JSONObject, name: String): Int? =
+    if (args.has(name) && !args.isNull(name)) args.optString(name).trim('[', ']', ' ').toDoubleOrNull()?.toInt() else null
+
+  // One action at a time, even if the model sends several calls at once.
+  @Synchronized
+  override fun run(name: String, args: JSONObject): JSONObject {
+    if (screen == null) return fail(NO_HELPER)
+    if (!state.isEnabled()) return fail(OFF)
+    return try {
+      state.checkStopped()
+      if (name == "setup") return setup(args)
+      if (state.canSee() == null) return fail("Call setup({}) first. It finds out whether you can see screenshots.")
+      screen.blocked()?.let { return fail(it) }
+      if (!state.waitForBar(8_000, showBar)) return fail(NO_BAR)
+      if (name == "steps") return steps(args)
+      act(name, args)?.let { return fail(it) }
+      when {
+        name == "ask" -> text(answer)
+        name == "key" && args.optString("name").lowercase() == "lock" -> text("The screen is locked and off. You can't use the phone until the user unlocks it.")
+        else -> look()
+      }
+    } catch (e: ControlState.Stopped) {
+      fail(ControlState.STOPPED)
+    } catch (t: Throwable) {
+      fail("$name failed: ${t.message ?: t.javaClass.simpleName}. Call screen({}) to see where things are.")
+    }
+  }
+
+  private var answer = ""
+
+  /** Null on success, else what went wrong. */
+  private fun act(name: String, args: JSONObject): String? = when (name) {
+    "screen" -> { state.begin("Looking at the screen"); null }
+    "open" -> open(args)
+    "tap" -> tap(args)
+    "type" -> type(args)
+    "swipe" -> swipe(args)
+    "gesture" -> gesture(args)
+    "key" -> key(args)
+    "wait" -> {
+      val seconds = (int(args, "seconds") ?: 2).coerceIn(1, 20)
+      state.begin("Waiting")
+      repeat(seconds * 5) { state.checkStopped(); Thread.sleep(200) }
+      null
+    }
+    "ask" -> ask(args)
+    else -> "Unknown action: $name"
+  }
+
+  private fun steps(args: JSONObject): JSONObject {
+    val list = args.optJSONArray("steps") ?: return fail("Missing 'steps', a list such as [{\"tool\":\"open\",\"app\":\"Clock\"}].")
+    if (list.length() !in 1..12) return fail("Send between 1 and 12 steps.")
+    for (i in 0 until list.length()) {
+      val step = list.optJSONObject(i) ?: return fail("Step ${i + 1} is not an object.")
+      val tool = step.optString("tool").substringAfterLast('.')
+      if (i > 0 && step.has("element")) return look("Stopped before step ${i + 1}: its element number was from an older screen. The screen now:")
+      act(tool, step)?.let { return look("Step ${i + 1} ($tool) failed: $it\nThe screen now:", isError = true) }
+      if (i < list.length() - 1) screen!!.settle(150, 2_000)
+    }
+    return look()
+  }
+
+  // --- Eyesight ---
+
+  private fun setup(args: JSONObject): JSONObject {
+    if (args.optBoolean("retest")) { state.setCanSee(null); code = null; tries = 0 }
+    state.canSee()?.let { return text(ready(it)) }
+    val given = args.optString("code").filter { it.isDigit() }
+    val expected = code
+    if (args.has("code") && expected != null) {
+      if (given == expected) return settled(true)
+      // One more go: a misread digit is not blindness.
+      if (given.length < 3 || tries >= 1) return settled(false)
+      tries++
+    } else {
+      tries = 0
+    }
+    val next = VisionTest.newCode().also { code = it }
+    val test = JSONObject().put("type", "text").put(
+      "text",
+      "This picture shows a ${next.length}-digit number. Read it and call setup({\"code\":\"<the number>\"}). " +
+        "If you can't see a picture, call setup({\"code\":\"none\"}). Don't guess: the answer decides whether you get screenshots.",
+    )
+    return JSONObject().put("content", JSONArray().put(test).put(image(VisionTest.png(next), "image/png"))).put("isError", false)
+  }
+
+  private fun settled(sees: Boolean): JSONObject {
+    code = null
+    tries = 0
+    state.setCanSee(sees)
+    return text(ready(sees))
+  }
+
+  private fun ready(sees: Boolean) = if (sees) {
+    "Ready. You can see pictures, so each screen comes as a screenshot plus a list of what is on it. Prefer element numbers for tapping; use x,y for things only the picture shows."
+  } else {
+    "Ready. You can't see pictures, so each screen comes as a list of what is on it, top to bottom. Tap by element number."
+  }
+
+  // --- The screen ---
+
+  private fun scale(s: Snapshot) = minOf(1.0, PICTURE_SIDE.toDouble() / maxOf(s.width, s.height, 1))
+
+  private fun look(note: String = "", isError: Boolean = false): JSONObject {
+    screen!!.settle(200, 2_500)
+    state.checkStopped()
+    // The assistant's own panel closes when phone control starts. Give it a moment.
+    var snap = screen.snapshot()
+    var tries = 0
+    while (snap.packageName == ownPackage && tries++ < 8) { Thread.sleep(200); snap = screen.snapshot() }
+    val described = ScreenText.of(snap, scale(snap))
+    last = described
+    val header = "App: ${snap.packageName.ifEmpty { "unknown" }}" + if (snap.keyboard != null) " (keyboard open)" else ""
+    val body = if (snap.packageName == ownPackage) {
+      "This is the app you run in, and you can't control it. Open another app, or call key({\"name\":\"home\"})."
+    } else {
+      described.render()
+    }
+    val content = JSONArray().put(
+      JSONObject().put("type", "text").put("text", listOf(note, header, body).filter { it.isNotEmpty() }.joinToString("\n")),
+    )
+    if (state.canSee() == true && snap.packageName != ownPackage) {
+      screen.picture(scale(snap))?.let { content.put(image(it.jpeg, "image/jpeg")) }
+    }
+    return JSONObject().put("content", content).put("isError", isError)
+  }
+
+  private fun image(bytes: ByteArray, mime: String) =
+    JSONObject().put("type", "image").put("mimeType", mime).put("data", Base64.getEncoder().encodeToString(bytes))
+
+  private fun element(ref: Int): Element? = last?.byRef(ref)
+
+  /** Why the assistant may not touch this, or null after any approval it needed. */
+  private fun guard(target: Element?, packageName: String): String? {
+    if (packageName == ownPackage) return "You can't control the app you run in. Open another app first."
+    if (ControlRules.isSystemPrompt(packageName)) {
+      return "This is Android asking for permission or to install something. Only the user may answer it. Use ask to have them do it, then continue."
+    }
+    val label = target?.label.orEmpty()
+    if (!ControlRules.needsApproval(label)) return null
+    return when (state.ask("Tap “${label.take(60)}” in ${appName(packageName)}?", listOf("Allow", "Don't"))) {
+      "Allow" -> null
+      null -> "“$label” needs the user's OK and nobody answered. Leave it, and tell them what is waiting."
+      else -> "The user said no to “$label”. Don't try it another way. Ask what they want instead."
+    }
+  }
+
+  private val names by lazy { runCatching { screen!!.apps().associate { it.packageName to it.label } }.getOrDefault(emptyMap()) }
+  private fun appName(pkg: String) = names[pkg] ?: pkg
+
+  private fun tap(args: JSONObject): String? {
+    val now = last ?: return "Call screen({}) first."
+    val ref = int(args, "element")
+    val hold = if (args.optBoolean("hold")) 700L else 40L
+    val times = (int(args, "times") ?: 1).coerceIn(1, 3)
+    val target: Element?
+    val x: Int
+    val y: Int
+    if (ref != null) {
+      target = element(ref) ?: return "There is no element $ref on the last screen."
+      if (!target.node.enabled) return "Element $ref is disabled. Something else has to be filled in or chosen first."
+      x = target.node.box.cx
+      y = target.node.box.cy
+    } else {
+      val s = scale(now.snapshot)
+      x = ((int(args, "x") ?: return "Pass element, or x and y.") / s).toInt()
+      y = ((int(args, "y") ?: return "Pass element, or x and y.") / s).toInt()
+      if (x !in 0 until now.snapshot.width || y !in 0 until now.snapshot.height) return "That point is off the screen."
+      target = now.at(x, y)
+    }
+    val name = target?.label?.take(40).orEmpty()
+    val verb = if (hold > 100) "Holding" else if (times > 1) "Double-tapping" else "Tapping"
+    state.begin(if (name.isEmpty()) verb else "$verb $name")
+    guard(target, target?.packageName ?: now.snapshot.packageName)?.let { return it }
+    state.checkStopped()
+    // A field half under the keyboard has its middle there too.
+    val covered = now.snapshot.keyboard?.contains(x, y) == true
+    if ((covered || !state.clearWay(x, y)) && times == 1 && hold < 100 && target != null && screen!!.click(target.node)) return null
+    if (covered) return "The keyboard covers that spot. Call key({\"name\":\"back\"}) to close it first."
+    screen!!.perform(Gesture.tap(Point(x, y), times, hold))
+    return null
+  }
+
+  private fun type(args: JSONObject): String? {
+    if (!args.has("text")) return "Missing 'text'."
+    val value = args.optString("text")
+    val now = last ?: return "Call screen({}) first."
+    val ref = int(args, "element")
+    val target = if (ref != null) {
+      element(ref) ?: return "There is no element $ref on the last screen."
+    } else {
+      // The field may have appeared since, for example after a tap in the same batch.
+      val fresh = ScreenText.of(screen!!.snapshot(), scale(now.snapshot))
+      val fields = fresh.elements.filter { it.node.editable }
+      fields.firstOrNull { it.node.focused } ?: fields.singleOrNull() ?: return "No text field is selected. Tap one, or pass its element number."
+    }
+    if (target.node.password) return "That is a password field. Only the user may fill it in. Use ask to have them type it, then continue."
+    if (!target.node.editable) return "Element ${ref ?: ""} is not a text field. Tap it first if it opens one."
+    if (target.packageName == ownPackage) return "You can't control the app you run in. Open another app first."
+    state.begin("Typing")
+    val before = if (args.optBoolean("append")) target.node.text else ""
+    if (!target.node.focused) {
+      screen!!.click(target.node)
+      screen.settle(100, 1_000)
+    }
+    if (!screen!!.setText(target.node, before + value)) return "This field doesn't accept text. Tap it and use the on-screen keyboard."
+    if (args.optBoolean("submit")) {
+      screen.settle(100, 800)
+      state.checkStopped()
+      if (!screen.submit(target.node)) return "The text is in, but Enter did nothing. Tap the button that sends or searches."
+    }
+    return null
+  }
+
+  private fun swipe(args: JSONObject): String? {
+    val now = last ?: return "Call screen({}) first."
+    val area = int(args, "element")?.let { (element(it) ?: return "There is no element $it on the last screen.").node.box }
+      ?: now.elements.filter { it.node.scrollable }.maxByOrNull { it.node.box.width.toLong() * it.node.box.height }?.node?.box
+      ?: Box(0, 0, now.snapshot.width, now.snapshot.height)
+    val direction = args.optString("direction").lowercase()
+    // Never into the keyboard or the gesture strip at the edges.
+    val bottom = minOf(area.bottom, now.snapshot.keyboard?.top ?: Int.MAX_VALUE, now.snapshot.height * 92 / 100)
+    val top = maxOf(area.top, now.snapshot.height * 6 / 100)
+    val h = (bottom - top) * 35 / 100
+    val w = area.width * 35 / 100
+    val cx = area.cx
+    val cy = (top + bottom) / 2
+    val (dx, dy) = when (direction) {
+      "up" -> 0 to -h
+      "down" -> 0 to h
+      "left" -> -w to 0
+      "right" -> w to 0
+      else -> return "direction is one of up, down, left, right."
+    }
+    if (ControlRules.isSystemPrompt(now.snapshot.packageName) || now.snapshot.packageName == ownPackage) return guard(null, now.snapshot.packageName)
+    state.begin("Scrolling")
+    state.clearWay(cx - dx, cy - dy)
+    screen!!.perform(Gesture.swipe(Point(cx - dx, cy - dy), Point(cx + dx, cy + dy)))
+    return null
+  }
+
+  private fun gesture(args: JSONObject): String? {
+    val now = last ?: return "Call screen({}) first."
+    val s = scale(now.snapshot)
+    val full = Box(0, 0, now.snapshot.width, now.snapshot.height)
+    fun point(x: String, y: String): Point? {
+      return Point(((int(args, x) ?: return null) / s).toInt(), ((int(args, y) ?: return null) / s).toInt())
+    }
+    val target = int(args, "element")?.let { element(it) ?: return "There is no element $it on the last screen." }
+    val start = target?.let { Point(it.node.box.cx, it.node.box.cy) } ?: point("x", "y")
+    val end = point("to_x", "to_y")
+    // Fingers around the given spot, or around the middle of the screen.
+    val area = target?.node?.box ?: start?.let { around(it, full) } ?: Box(0, full.height / 5, full.width, full.height * 4 / 5)
+    val kind = args.optString("kind").lowercase()
+    val move = when (kind) {
+      "zoom_in" -> Gesture.pinch(area, 3.0)
+      "zoom_out" -> Gesture.pinch(area, 1 / 3.0)
+      "rotate" -> Gesture.rotate(area, args.optDouble("degrees", 90.0))
+      "drag", "swipe" -> {
+        if (start == null || end == null) return "$kind needs a start (element, or x and y) and an end (to_x and to_y)."
+        val count = (int(args, "count") ?: 1).coerceIn(1, Gesture.MAX_FINGERS)
+        val ms = (int(args, "ms") ?: 250).coerceIn(50, 5_000).toLong()
+        if (kind == "drag") Gesture.drag(start, end) else if (count == 1) Gesture.swipe(start, end, ms) else Gesture.together(start, end, count, full.width / 8, ms)
+      }
+      "fingers" -> {
+        val paths = paths(args.optJSONArray("fingers"), s) ?: return "fingers is a list with one path per finger, each a list of [x,y] points: [[[100,500],[100,200]]]. At most ${Gesture.MAX_FINGERS} fingers."
+        Gesture(paths, (int(args, "ms") ?: 400).coerceIn(0, 10_000).toLong(), holdBeforeMs = 40)
+      }
+      else -> return "kind is one of ${GESTURES.joinToString(", ")}."
+    }
+    if (move.paths.flatten().any { !full.contains(it.x, it.y) }) return "That goes off the screen."
+    state.begin(
+      when (kind) { "zoom_in" -> "Zooming in"; "zoom_out" -> "Zooming out"; "rotate" -> "Rotating"; "drag" -> "Dragging"; else -> "Swiping" },
+    )
+    // Every finger counts: a path that starts on a button can press it, or slide it.
+    for (first in move.paths.map { it.first() }) {
+      val under = now.at(first.x, first.y)
+      guard(under, under?.packageName ?: now.snapshot.packageName)?.let { return it }
+      state.clearWay(first.x, first.y)
+    }
+    state.checkStopped()
+    screen!!.perform(move)
+    return null
+  }
+
+  private fun around(p: Point, full: Box): Box {
+    val r = minOf(p.x, p.y, full.width - p.x, full.height - p.y, full.width / 2).coerceAtLeast(full.width / 10)
+    return Box(p.x - r, p.y - r, p.x + r, p.y + r)
+  }
+
+  private fun paths(fingers: JSONArray?, s: Double): List<List<Point>>? {
+    if (fingers == null || fingers.length() !in 1..Gesture.MAX_FINGERS) return null
+    return (0 until fingers.length()).map { f ->
+      val path = fingers.optJSONArray(f) ?: return null
+      if (path.length() !in 1..200) return null
+      (0 until path.length()).map { i ->
+        val p = path.optJSONArray(i) ?: return null
+        if (p.length() < 2 || p.optDouble(0).isNaN() || p.optDouble(1).isNaN()) return null
+        Point((p.getDouble(0) / s).toInt(), (p.getDouble(1) / s).toInt())
+      }
+    }
+  }
+
+  private fun key(args: JSONObject): String? {
+    val name = args.optString("name").lowercase()
+    if (name !in KEYS) return "name is one of ${KEYS.joinToString(", ")}."
+    state.begin(if (name == "back") "Going back" else "Pressing ${name.replace('_', ' ')}")
+    if (name == "enter" && last?.snapshot?.packageName == ownPackage) return "You can't control the app you run in."
+    return if (screen!!.key(name)) null else "Android refused the $name key."
+  }
+
+  private fun open(args: JSONObject): String? {
+    val url = args.optString("url").trim()
+    if (url.isNotEmpty()) {
+      if (!LINKS.containsMatchIn(url)) return "Only https, tel, sms, mailto, geo and market links can be opened."
+      state.begin("Opening a link")
+      return screen!!.openLink(url)
+    }
+    val wanted = args.optString("app").trim()
+    if (wanted.isEmpty()) return "Pass app or url."
+    val found = findApps(screen!!.apps(), wanted)
+    val app = found.singleOrNull()
+      ?: return if (found.isEmpty()) "No app called “$wanted”. Try another name, or look in the app drawer." else "Several apps match “$wanted”: ${found.take(8).joinToString { "${it.label} (${it.packageName})" }}. Pass one of these package names."
+    if (app.packageName == ownPackage) return "You can't control the app you run in."
+    state.begin("Opening ${app.label}")
+    screen.openApp(app)
+    return null
+  }
+
+  internal fun findApps(apps: List<AppInfo>, wanted: String): List<AppInfo> {
+    val w = wanted.lowercase()
+    val tests: List<(AppInfo) -> Boolean> = listOf(
+      { it.packageName == wanted },
+      { it.label.lowercase() == w },
+      { it.label.lowercase().startsWith(w) },
+      { it.label.lowercase().contains(w) || w.contains(it.label.lowercase()) && it.label.length > 3 },
+      { it.packageName.lowercase().contains(w.replace(" ", "")) },
+    )
+    return tests.firstNotNullOfOrNull { test -> apps.filter(test).takeIf { it.isNotEmpty() } }.orEmpty().distinctBy { it.packageName }
+  }
+
+  private fun ask(args: JSONObject): String? {
+    val question = args.optString("question").trim()
+    if (question.isEmpty()) return "Missing 'question'."
+    val given = args.optJSONArray("options")?.let { o -> (0 until o.length()).map { o.optString(it) }.filter { it.isNotBlank() }.take(4) }.orEmpty()
+    state.begin("Waiting for you")
+    val reply = state.ask(question, given.ifEmpty { listOf("Yes", "No") }) ?: return "The user didn't answer. Stop here and say what you need from them."
+    answer = "The user answered: $reply"
+    return null
+  }
+
+  override val toolList = listOf(
+    tool(
+      "setup", "Set up phone control. Call this first. It checks whether you can see pictures, and answers with how screens will be shown to you.", true,
+      Prop("code", "string", "The number in the test picture, or \"none\" if you see no picture"),
+      Prop("retest", "boolean", "Test again, if screenshots are not reaching you"),
+    ),
+    tool("screen", "Look at the screen. Not needed after an action, which already returns the new screen.", true),
+    tool(
+      "open", "Open an app or a link. Faster and more reliable than looking for an icon.", false,
+      Prop("app", "string", "App name as shown on the phone, or its package name"),
+      Prop("url", "string", "https, tel, sms, mailto or geo link"),
+    ),
+    tool(
+      "tap", "Tap something and get the new screen. Payments, deletions and installs are confirmed with the user automatically.", false,
+      Prop("element", "integer", "Number in [brackets] from the last screen"),
+      Prop("x", "integer", "Only for something without a number, in screenshot pixels"),
+      Prop("y", "integer", "See x"),
+      Prop("times", "integer", "2 for a double tap, 3 for a triple tap. Default 1"),
+      Prop("hold", "boolean", "Press and hold"),
+    ),
+    tool(
+      "type", "Put text in a field and get the new screen. Replaces what is there.", false,
+      Prop("text", "string", "The text", true),
+      Prop("element", "integer", "The field. Default: the selected one"),
+      Prop("append", "boolean", "Add to the text already there"),
+      Prop("submit", "boolean", "Press Enter or Search afterwards"),
+    ),
+    tool(
+      "swipe", "Scroll or swipe and get the new screen.", false,
+      Prop("direction", "string", "up, down, left or right. Up shows what is further down", true),
+      Prop("element", "integer", "What to scroll. Default: the largest scrolling area"),
+    ),
+    tool(
+      "gesture", "Any other touch: pinch, rotate, drag and drop, several fingers, drawing. Coordinates are screenshot pixels.", false,
+      Prop("kind", "string", GESTURES.joinToString(", "), true),
+      Prop("element", "integer", "Where it happens, or starts"),
+      Prop("x", "integer", "Start, instead of element"),
+      Prop("y", "integer", "Start, instead of element"),
+      Prop("to_x", "integer", "End, for drag and swipe"),
+      Prop("to_y", "integer", "End, for drag and swipe"),
+      Prop("degrees", "number", "For rotate. Positive is clockwise. Default 90"),
+      Prop("count", "integer", "Fingers for swipe. Default 1"),
+      Prop("fingers", "array", "For kind fingers: one list of [x,y] points per finger, all moving at once"),
+      Prop("ms", "integer", "How long the movement takes"),
+    ),
+    tool("key", "Press a system key and get the new screen.", false, Prop("name", "string", KEYS.joinToString(", "), true)),
+    tool("wait", "Wait for something slow, then get the screen.", true, Prop("seconds", "integer", "1 to 20. Default 2")),
+    tool(
+      "ask", "Ask the user a question on top of whatever is on screen, and wait for the answer.", true,
+      Prop("question", "string", "Short and complete, it may be read out loud", true),
+      Prop("options", "array", "Up to 4 answers. Default Yes and No"),
+    ),
+    tool(
+      "steps", "Do several actions in a row and get the final screen. Use it whenever you know the next steps: it is much faster.", false,
+      Prop("steps", "array", "For example [{\"tool\":\"open\",\"app\":\"Clock\"},{\"tool\":\"key\",\"name\":\"back\"}]. Only the first may use an element number", true),
+    ),
+  )
+}

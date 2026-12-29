@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { preparePhoneControl } from "./assistant"
 import { ApiError, type Session, type Message, type Part, type Event, type MessageWithParts, type Client } from "../lib/sdk"
 import { useConnections } from "./connections"
 import { useSettings } from "./settings"
@@ -466,6 +467,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
       // Await submission (POST to /prompt_async resolves fast, well before the
       // streamed response) so a failure here can propagate to the caller — SSE
       // events still update messages/parts/status in real-time on success.
+      await preparePhoneControl(model)
       await client.session.prompt(session.id, { parts: promptParts, model, agent: validAgent, variant })
     } catch (err) {
       console.error("[sendMessage] error:", err)

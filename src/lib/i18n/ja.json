@@ -83,7 +83,8 @@
       "providersHint": "使用するモデルのAPIキー",
       "phoneAccessHint": "アプリ、ログ、共有ファイルの利用を許可",
       "extensionsHint": "MCPサーバーとスキル",
-      "serversHint": "別のコンピューターのopencodeに接続"
+      "serversHint": "別のコンピューターのopencodeに接続",
+      "phoneControlHint": "音声やチャットで、画面を見てタップや入力を任せる"
     }
   },
   "session": {
@@ -547,7 +548,9 @@
     "phoneAccess": "スマホへのアクセス",
     "extensions": "ツールとスキル",
     "engine": "端末内エンジン",
-    "thisPhone": "この端末"
+    "thisPhone": "この端末",
+    "phoneControl": "スマホの操作",
+    "talk": "アシスタントに話す"
   },
   "sidebar": {
     "search": "チャットを検索",

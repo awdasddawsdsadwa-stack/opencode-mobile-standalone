@@ -8,7 +8,49 @@
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
   <!-- Lets a workspace live in shared storage. Off until the user turns it on. -->
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!-- The bar with the Stop button, shown over other apps while the assistant uses the phone. -->
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+  <queries>
+    <intent><action android:name="android.speech.RecognitionService" /></intent>
+    <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+  </queries>
   <application>
+    <!-- Handling ASSIST is what lets the user pick this app as their digital assistant. -->
+    <activity
+      android:name="expo.modules.standaloneruntime.AssistantActivity"
+      android:exported="true"
+      android:label="@string/oc_assistant"
+      android:theme="@style/OcAssistantPanel"
+      android:launchMode="singleTask"
+      android:taskAffinity=""
+      android:excludeFromRecents="true"
+      android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+      android:windowSoftInputMode="adjustResize|stateHidden">
+      <intent-filter>
+        <action android:name="android.intent.action.ASSIST" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+    <!-- Started by the shell helper, which holds DUMP. No ordinary app does. -->
+    <service
+      android:name="expo.modules.standaloneruntime.ControlBar"
+      android:exported="true"
+      android:permission="android.permission.DUMP" />
+    <service
+      android:name="expo.modules.standaloneruntime.AgentAlerts"
+      android:exported="true"
+      android:permission="android.permission.DUMP" />
+    <service
+      android:name="expo.modules.standaloneruntime.AssistantTile"
+      android:exported="true"
+      android:icon="@drawable/oc_mic"
+      android:label="@string/oc_assistant"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+    </service>
     <service
       android:name="expo.modules.standaloneruntime.OpenCodeServerService"
       android:exported="false"
