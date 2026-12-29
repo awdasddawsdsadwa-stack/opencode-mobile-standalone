@@ -17,6 +17,7 @@ class AgentWatcher(private val onAlert: (Alert) -> Unit) {
   private data class Engine(val port: Int, val password: String)
 
   @Volatile private var engine: Engine? = null
+  @Volatile private var client: Pair<Engine, AssistantClient>? = null
   @Volatile private var thread: Thread? = null
   @Volatile private var stream: HttpURLConnection? = null
 
@@ -28,6 +29,13 @@ class AgentWatcher(private val onAlert: (Alert) -> Unit) {
     engine = next
     runCatching { stream?.disconnect() }
     if (thread?.isAlive != true) thread = Thread(::loop, "agent-watcher").apply { isDaemon = true; start() }
+  }
+
+  /** Change how a chat thinks, also in the middle of its run. False when the engine can't. */
+  fun useModel(session: String, model: JSONObject, variant: String?): Boolean {
+    val e = engine ?: return false
+    val c = client?.takeIf { it.first == e }?.second ?: AssistantClient("http://127.0.0.1:${e.port}", e.password, "").also { client = e to it }
+    return c.ready() && c.useModel(session, model, variant)
   }
 
   private fun loop() {

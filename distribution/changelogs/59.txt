@@ -1,0 +1,12 @@
+v0.5.2
+
+Faster phone control
+- The AI thinks lightly while it uses your phone, then goes back to the level you chose. Deep thinking before every tap was most of the wait.
+- Opening an app that is already running no longer waits up to ten seconds.
+- The next button is tapped as soon as it is there, screens are read with less work, and a chat no longer needs a setup step first.
+- Calibrate for this phone, in Settings > Phone control. It measures touch accuracy and timing by itself, on its own test page.
+- Animations can be skipped while the AI works.
+- See after each task how long the AI thought and how long the phone took.
+
+Also
+- The assistant's voice is louder.

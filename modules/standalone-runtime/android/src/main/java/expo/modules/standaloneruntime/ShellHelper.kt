@@ -37,19 +37,27 @@ object ShellHelper {
     }
     val shell = DirectShell()
     val screen = AndroidScreen(shell, packageName).apply { prepare() }
-    val watcher = AgentWatcher { shell.exec(AgentAlerts.command(packageName, it), 20) }
+    // Left off by a helper that was killed in the middle of a task.
+    Thread { runCatching { screen.animations(true) } }.start()
+    lateinit var thinking: QuickThinking
+    val watcher = AgentWatcher {
+      if (it.kind == "completed" || it.kind == "errors") thinking.ended(it.session)
+      shell.exec(AgentAlerts.command(packageName, it), 20)
+    }
+    thinking = QuickThinking(watcher::useModel)
     val server = BridgeServer(
       port = PORT,
       token = token,
       shell = shell,
       info = { mapOf("helper" to true, "version" to version, "uid" to shell.uid, "pid" to pid()) },
-      onShutdown = { exitProcess(0) },
+      onShutdown = { runCatching { screen.animations(true) }; exitProcess(0) },
       control = ControlState(File("/data/local/tmp/opencode-control.json")),
       screen = screen,
       ownPackage = packageName,
       showBar = { shell.exec("am startservice -n ${DeviceTools.quote("$packageName/${ControlBar::class.java.name}")}", 15) },
       showRequest = { shell.exec("am start -n ${DeviceTools.quote("$packageName/${PhoneRequestActivity::class.java.name}")}", 15) },
       onEngine = watcher::watch,
+      thinking = thinking,
     )
     if (!takeOver(server, token)) {
       System.err.println("port $PORT is taken by something else")
@@ -61,6 +69,7 @@ object ShellHelper {
       Thread.sleep(30_000)
       if (apk.isEmpty() || File(apk).exists()) continue
       val next = shell.exec("pm path $packageName | head -n 1 | sed 's/^package://'", 20).stdout.trim()
+      runCatching { screen.animations(true) }
       if (next.isNotEmpty() && File(next).exists()) {
         server.stop()
         shell.exec(launchCommand(next, packageName, token, "updated"), 20)
@@ -131,6 +140,12 @@ object ShellHelper {
   /** Settings, Stop and answers for phone control, and its current state. Null when the helper is not running. */
   fun control(token: String, request: JSONObject): JSONObject? = runCatching {
     val (status, body) = call(token, "/control", request.toString(), 3_000)
+    if (status == 200) JSONObject(body) else null
+  }.getOrNull()
+
+  /** Measures the phone, which takes the screen for some seconds. Null when the helper is not running. */
+  fun calibrate(token: String): JSONObject? = runCatching {
+    val (status, body) = call(token, "/calibrate", "{}", 120_000)
     if (status == 200) JSONObject(body) else null
   }.getOrNull()
 

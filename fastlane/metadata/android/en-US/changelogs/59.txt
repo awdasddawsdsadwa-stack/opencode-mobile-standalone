@@ -1,0 +1,6 @@
+v0.5.2
+
+- Faster phone control: the AI thinks lightly while it uses your phone, and opening an app that is already running no longer waits up to ten seconds
+- Calibrate for this phone in Settings > Phone control. It measures touches and timing by itself, on its own test page
+- See after each task how long the AI and the phone took
+- The assistant's voice is louder

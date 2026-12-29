@@ -40,6 +40,15 @@ class StandaloneRuntimeModule : Module() {
       "helper" to helper,
       "vision" to live?.opt("vision")?.takeIf { it is Boolean },
       "speak" to saved.optBoolean("speak", true),
+      "quickThinking" to saved.optBoolean("quickThinking", true),
+      "skipAnimations" to saved.optBoolean("skipAnimations"),
+      "calibration" to saved.optJSONObject("tuning")?.let { t ->
+        mapOf(
+          "at" to t.optLong("at").toDouble(), "readMs" to t.optInt("readMs"), "reactionMs" to t.optInt("reactionMs"), "animationMs" to t.optInt("animationMs"),
+          "corrected" to !Tuning.from(t).straight,
+        )
+      },
+      "speed" to live?.optJSONObject("speed")?.let { mapOf("turns" to it.optInt("turns"), "aiMs" to it.optInt("aiMs"), "phoneMs" to it.optInt("phoneMs")) },
       "isDefaultAssistant" to isDefaultAssistant(app),
     )
   }
@@ -158,11 +167,22 @@ class StandaloneRuntimeModule : Module() {
       }
     }
 
+    /** Measure touches and timing on a page of our own. Takes the screen for some seconds. */
+    AsyncFunction("calibratePhoneControl") Coroutine { ->
+      withContext(Dispatchers.IO) {
+        val app = ctx()
+        val done = ShellHelper.calibrate(OpenCodeServerService.bridgeToken(app)) ?: throw IllegalStateException("Phone access is still starting. Wait a few seconds and try again.")
+        if (done.has("error")) throw IllegalStateException(done.getString("error"))
+        AssistantConfig.update(app) { it.put("tuning", done.getJSONObject("tuning")).put("skipAnimations", done.getBoolean("skipAnimations")) }
+        phoneControl()
+      }
+    }
+
     /** Which model and project the assistant uses, and whether it talks. Only the given keys change. */
     AsyncFunction("setAssistantOptions") Coroutine { json: String ->
       withContext(Dispatchers.IO) {
         val change = JSONObject(json)
-        AssistantConfig.update(ctx()) { saved -> listOf("model", "directory", "speak", "alerts", "skipApprovals").filter { change.has(it) }.forEach { saved.put(it, change.get(it)) } }
+        AssistantConfig.update(ctx()) { saved -> listOf("model", "directory", "speak", "alerts", "skipApprovals", "quickThinking", "skipAnimations").filter { change.has(it) }.forEach { saved.put(it, change.get(it)) } }
       }
     }
 
@@ -174,8 +194,10 @@ class StandaloneRuntimeModule : Module() {
     AsyncFunction("preparePhoneControl") Coroutine { json: String ->
       withContext(Dispatchers.IO) {
         val chat = JSONObject(json)
-        Assistant.expect(Assistant.Chat(chat.getString("session"), chat.optString("directory"), chat.optString("agent").ifEmpty { "build" }, chat.optJSONObject("model")))
-        Assistant.control(ctx(), JSONObject().put("do", "resume").put("set", JSONObject().put("model", AssistantConfig.modelKey(chat)))) != null
+        val quick = chat.optString("quick").takeIf { it.isNotEmpty() && AssistantConfig.read(ctx()).optBoolean("quickThinking", true) }
+        val sender = Assistant.Chat(chat.getString("session"), chat.optString("directory"), chat.optString("agent").ifEmpty { "build" }, chat.optJSONObject("model"), quick)
+        Assistant.expect(sender)
+        Assistant.control(ctx(), JSONObject().put("do", "resume").put("chat", sender.json).put("set", JSONObject().put("model", AssistantConfig.modelKey(chat)))) != null
       }
     }
 

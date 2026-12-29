@@ -16,6 +16,10 @@ interface AssistantState {
   setUnattended: (on: boolean) => Promise<void>
   setSkipApprovals: (on: boolean) => Promise<void>
   setSpeak: (speak: boolean) => Promise<void>
+  setQuickThinking: (on: boolean) => Promise<void>
+  setSkipAnimations: (on: boolean) => Promise<void>
+  /** Throws with a reason to show. */
+  calibrate: () => Promise<PhoneControlStatus | null>
   retest: () => Promise<void>
 }
 
@@ -54,6 +58,23 @@ export const useAssistant = create<AssistantState>((set, get) => ({
     await get().refresh()
   },
 
+  setQuickThinking: async (on) => {
+    await share({ quickThinking: on })
+    await get().refresh()
+  },
+
+  setSkipAnimations: async (on) => {
+    await share({ skipAnimations: on })
+    await get().refresh()
+  },
+
+  calibrate: async () => {
+    if (!StandaloneRuntime) return null
+    const status = await StandaloneRuntime.calibratePhoneControl()
+    set({ status })
+    return status
+  },
+
   retest: async () => {
     if (!StandaloneRuntime) return
     set({ status: await StandaloneRuntime.forgetPhoneVision() })
@@ -79,7 +100,9 @@ interface PhoneChat {
 export async function preparePhoneControl(chat: PhoneChat) {
   if (!StandaloneRuntime || useAssistant.getState().status?.mode === "off") return
   if (useConnections.getState().activeConnection?.id !== BUILT_IN_ID) return
-  await StandaloneRuntime.preparePhoneControl(JSON.stringify(chat)).catch(() => {})
+  const { model } = chat
+  const quick = model && quickVariant(useCatalog.getState().providers.find((p) => p.id === model.providerID)?.models.find((m) => m.id === model.modelID)?.variants)
+  await StandaloneRuntime.preparePhoneControl(JSON.stringify({ ...chat, quick })).catch(() => {})
 }
 
 /** True when the user switched approvals off for the phone's own engine and that is where this chat runs. */

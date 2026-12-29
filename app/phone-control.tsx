@@ -6,6 +6,7 @@ import StandaloneRuntime from "../modules/standalone-runtime"
 import type { PhoneMode } from "../modules/standalone-runtime/src/StandaloneRuntimeModule"
 import { Button, Notice, Row, Section, StatusDot, ToggleRow, type IconName } from "../src/components/ui"
 import { setup as askForNotifications } from "../src/lib/notifications"
+import { calibrationResult, lastTask } from "../src/lib/phone-speed"
 import { useAssistant } from "../src/stores/assistant"
 import { useCatalog } from "../src/stores/catalog"
 import { useStandalone } from "../src/stores/standalone"
@@ -28,6 +29,7 @@ export default function PhoneControlScreen() {
   const connected = useStandalone((s) => s.adbStatus.connected)
   const modelName = useCatalog((s) => s.providers.find((p) => p.id === s.model?.providerID)?.models.find((m) => m.id === s.model?.modelID)?.name)
   const [busy, setBusy] = useState(false)
+  const [measuring, setMeasuring] = useState(false)
 
   useFocusEffect(
     useCallback(() => {
@@ -67,6 +69,18 @@ export default function PhoneControlScreen() {
         { text: "Don't ask", style: "destructive", onPress: () => change(true) },
       ],
     )
+  }
+
+  const calibrate = async () => {
+    setMeasuring(true)
+    try {
+      const done = await useAssistant.getState().calibrate()
+      if (done) Alert.alert("Calibrated", calibrationResult(done))
+    } catch (err) {
+      Alert.alert("Couldn't calibrate", reason(err))
+    } finally {
+      setMeasuring(false)
+    }
   }
 
   const makeDefault = async () => {
@@ -118,6 +132,37 @@ export default function PhoneControlScreen() {
       {enabled ? (
         <>
           <Button kind="primary" icon="mic-outline" title="Try the assistant" onPress={() => void StandaloneRuntime?.openAssistant(true)} testID="phone-control-try" />
+
+          <Section title="Speed" footer={lastTask(status?.speed)}>
+            <Row
+              icon="speedometer-outline"
+              title={status?.calibration ? "Calibrate again" : "Calibrate for this phone"}
+              subtitle={
+                measuring
+                  ? "Measuring. Don't touch the screen…"
+                  : status?.calibration
+                    ? `Last done ${new Date(status.calibration.at).toLocaleDateString()}`
+                    : "Takes about 15 seconds by itself, on a test page. Your apps aren't touched"
+              }
+              chevron={!measuring}
+              onPress={measuring || !connected ? undefined : () => void calibrate()}
+              testID="phone-control-calibrate"
+            />
+            <ToggleRow
+              icon="flash-outline"
+              title="Think lightly while using the phone"
+              subtitle="Deep thinking before every tap is most of the wait. Your chat goes back to its own level afterwards"
+              value={status?.quickThinking ?? true}
+              onChange={(on) => void useAssistant.getState().setQuickThinking(on)}
+            />
+            <ToggleRow
+              icon="play-skip-forward-outline"
+              title="Skip animations while it works"
+              subtitle="Turns the phone's animations off during a task, then back on"
+              value={status?.skipAnimations ?? false}
+              onChange={(on) => void useAssistant.getState().setSkipAnimations(on)}
+            />
+          </Section>
 
           <Section title="Open it from anywhere">
             <Row

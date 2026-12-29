@@ -58,6 +58,15 @@ class AssistantClient(private val base: String, password: String, private val di
     call("POST", scoped("/session/$session/prompt_async"), body)
   }
 
+  /** 2.x applies this from the next step of a task that is already running. 1.x takes it with each message instead. */
+  fun useModel(session: String, model: JSONObject, variant: String?): Boolean {
+    if (v2 != true) return false
+    val ref = JSONObject().put("providerID", model.getString("providerID")).put("id", model.getString("modelID"))
+    if (!variant.isNullOrEmpty()) ref.put("variant", variant)
+    call("POST", "/api/session/$session/model", JSONObject().put("model", ref))
+    return true
+  }
+
   fun stop(session: String) {
     if (v2 == true) call("POST", "/api/session/$session/interrupt", JSONObject()) else call("POST", scoped("/session/$session/abort"), JSONObject())
   }
@@ -92,10 +101,13 @@ class AssistantClient(private val base: String, password: String, private val di
   fun progress(session: String): Progress {
     if (v2 == true) {
       val busy = JSONObject(call("GET", "/api/session/active", null)).optJSONObject("data")?.has(session) == true
-      return readV2(JSONObject(call("GET", "/api/session/$session/message?order=desc&limit=20", null)).getJSONArray("data"), busy)
+      // Asked for several times a second, and every step on the phone can carry a screenshot. The newest few are enough.
+      val newest = JSONObject(call("GET", "/api/session/$session/message?order=desc&limit=3", null)).getJSONArray("data")
+      val said = (0 until newest.length()).any { newest.getJSONObject(it).optString("type") in listOf("user", "assistant") }
+      return readV2(if (said) newest else JSONObject(call("GET", "/api/session/$session/message?order=desc&limit=20", null)).getJSONArray("data"), busy)
     }
     val busy = JSONObject(call("GET", scoped("/session/status"), null)).optJSONObject(session)?.optString("type").let { it != null && it != "idle" }
-    return readV1(JSONArray(call("GET", scoped("/session/$session/message?limit=20"), null)), busy)
+    return readV1(JSONArray(call("GET", scoped("/session/$session/message?limit=2"), null)), busy)
   }
 
   private fun scoped(path: String): String =

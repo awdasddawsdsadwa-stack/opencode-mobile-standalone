@@ -2,7 +2,10 @@ package expo.modules.standaloneruntime
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -32,7 +35,9 @@ object Assistant {
   )
 
   /** A chat in the app: which one, and how it talks. */
-  class Chat(val session: String, val directory: String, val agent: String, val model: JSONObject?)
+  class Chat(val session: String, val directory: String, val agent: String, val model: JSONObject?, /** Its lightest thinking, if it may use that. */ val quick: String? = null) {
+    val json get() = JSONObject().put("session", session).put("model", model ?: JSONObject.NULL).put("quick", quick.orEmpty())
+  }
 
   @Volatile var state = State()
     private set
@@ -111,7 +116,12 @@ object Assistant {
       follow(app, mine, aloud) { c ->
         val config = AssistantConfig.read(app)
         val model = before.chat?.model ?: config.optJSONObject("model")
-        control(app, JSONObject().put("do", "resume").put("set", JSONObject().put("model", AssistantConfig.modelKey(JSONObject().put("model", model ?: JSONObject.NULL)))))
+        control(
+          app,
+          JSONObject().put("do", "resume").put("set", JSONObject().put("model", AssistantConfig.modelKey(JSONObject().put("model", model ?: JSONObject.NULL))))
+            // The assistant's own conversation always thinks lightly.
+            .put("chat", before.chat?.json ?: JSONObject()),
+        )
         val session = before.session ?: c.create(model)
         set(State(Phase.WORKING, state.turns, "", session, before.chat))
         c.send(session, text, model, before.chat?.agent ?: AssistantClient.AGENT)
@@ -159,7 +169,8 @@ object Assistant {
     var quietSince = System.currentTimeMillis()
     var failures = 0
     while (mine == run) {
-      Thread.sleep(250)
+      // Often enough to read along; slower when nobody does, to leave the phone to the task.
+      Thread.sleep(if (panelOpen || ControlBar.live?.talking == true) 250 else 700)
       val p = try {
         c.progress(session).also { failures = 0 }
       } catch (t: Throwable) {
@@ -256,12 +267,27 @@ object Assistant {
   /** Main thread only. */
   val speaking get() = waiting.isNotEmpty() || voiceReady && runCatching { voice?.isSpeaking }.getOrNull() == true
 
+  private var amplifier: LoudnessEnhancer? = null
+  private var voiceSession = 0
+
+  /** Speech engines are quiet next to music, and full volume is all Android offers them. This amplifies the voice alone, without distorting it. */
+  private fun loud(context: Context): Bundle {
+    if (amplifier == null) runCatching {
+      voiceSession = (context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
+      amplifier = LoudnessEnhancer(voiceSession).apply { setTargetGain(BOOST_MB); enabled = true }
+    }
+    return Bundle().apply {
+      putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f)
+      if (amplifier != null) putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, voiceSession)
+    }
+  }
+
   /** [after] waits for what is being said now, instead of replacing it. */
   fun say(context: Context, text: String, after: Boolean = false) {
     if (text.isBlank()) return
     main.post {
       spoken = "$spoken $text".takeLast(1_500)
-      if (voiceReady) { voice?.speak(text, if (after) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, "reply"); return@post }
+      if (voiceReady) { voice?.speak(text, if (after) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, loud(context), "reply"); return@post }
       if (!after) waiting.clear()
       waiting.add(text)
       if (voice != null) return@post
@@ -269,7 +295,7 @@ object Assistant {
       var failed = false
       val made = TextToSpeech(context.applicationContext) { status ->
         voiceReady = status == TextToSpeech.SUCCESS
-        if (voiceReady) voice?.apply { language = Locale.getDefault(); waiting.forEach { speak(it, TextToSpeech.QUEUE_ADD, null, "reply") } } else { failed = true; voice = null }
+        if (voiceReady) voice?.apply { language = Locale.getDefault(); waiting.forEach { speak(it, TextToSpeech.QUEUE_ADD, loud(context), "reply") } } else { failed = true; voice = null }
         waiting.clear()
       }
       if (failed) runCatching { made.shutdown() } else voice = made
@@ -280,6 +306,8 @@ object Assistant {
     main.post { waiting.clear(); runCatching { voice?.stop() } }
   }
 
+  /** In hundredths of a decibel: about twice as loud to the ear. */
+  private const val BOOST_MB = 1_000
   private const val FOLLOW_UP_MS = 10 * 60_000L
   private const val GIVE_UP_MS = 10 * 60_000L
 }

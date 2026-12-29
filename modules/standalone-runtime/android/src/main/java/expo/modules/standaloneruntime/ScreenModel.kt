@@ -28,6 +28,8 @@ class UiNode(
   val focused: Boolean = false,
   val password: Boolean = false,
   val enabled: Boolean = true,
+  /** A spinner: more is coming. */
+  val loading: Boolean = false,
   val children: List<UiNode> = emptyList(),
   /** The platform's own node, for acting on it. */
   val handle: Any? = null,
@@ -35,7 +37,7 @@ class UiNode(
   val actionable get() = clickable || longClickable || scrollable || editable || checkable
 }
 
-class ScreenWindow(val packageName: String, val root: UiNode)
+class ScreenWindow(val packageName: String, val root: UiNode, val id: Int = 0)
 
 class Snapshot(
   val width: Int,
@@ -47,6 +49,11 @@ class Snapshot(
   val barHidden: Boolean = false,
 ) {
   val packageName get() = windows.firstOrNull()?.packageName.orEmpty()
+
+  val loading: Boolean get() {
+    fun spins(n: UiNode): Boolean = n.loading || n.children.any(::spins)
+    return windows.any { spins(it.root) }
+  }
 }
 
 /** A line of the description. Things that can be acted on have a [ref]. */

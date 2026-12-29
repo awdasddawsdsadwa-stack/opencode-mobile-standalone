@@ -25,6 +25,17 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   /** Pay, delete and install without asking. The user's choice, off unless they switch it on. */
   private var unattended = false
   private var model = ""
+  /** Turn the phone's animations off while it is being used, and back on afterwards. */
+  private var skipAnimations = false
+  private var tuning = Tuning()
+  // Where the time of the last task went.
+  private var turns = 0
+  private var aiMs = 0L
+  private var phoneMs = 0L
+  private var userMs = 0L
+  private var callAt = 0L
+  private var callUserMs = 0L
+  private var returnedAt = 0L
   private val vision = HashMap<String, Boolean>()
   private var step = ""
   private var lastUsedAt = 0L
@@ -43,6 +54,8 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
       mode = saved.optString("mode").ifEmpty { if (saved.optBoolean("enabled")) ALWAYS else ASK }
       unattended = saved.optBoolean("unattended")
       model = saved.optString("model")
+      skipAnimations = saved.optBoolean("skipAnimations")
+      tuning = Tuning.from(saved.optJSONObject("tuning"))
       saved.optJSONObject("vision")?.let { v -> v.keys().forEach { vision[it] = v.getBoolean(it) } }
     }
   }
@@ -50,7 +63,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   private fun save() {
     val f = file ?: return
     runCatching {
-      f.writeText(JSONObject().put("mode", mode).put("unattended", unattended).put("model", model).put("vision", JSONObject(vision as Map<*, *>)).toString())
+      f.writeText(JSONObject().put("mode", mode).put("unattended", unattended).put("model", model).put("skipAnimations", skipAnimations).put("tuning", tuning.toJson()).put("vision", JSONObject(vision as Map<*, *>)).toString())
       // Other apps can reach this folder, and must not be able to switch phone control on.
       f.setReadable(false, false)
       f.setReadable(true, true)
@@ -60,6 +73,31 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   }
 
   fun isOff() = synchronized(lock) { mode == OFF }
+
+  fun tuning() = synchronized(lock) { tuning }
+
+  fun skipsAnimations() = synchronized(lock) { skipAnimations }
+
+  fun isActive() = synchronized(lock) { active() }
+
+  /** Times one call. What passes between calls is the AI thinking. */
+  fun <T> timed(what: () -> T): T {
+    synchronized(lock) {
+      val gap = if (returnedAt == 0L) Long.MAX_VALUE else now() - returnedAt
+      if (gap > IDLE_MS) { turns = 0; aiMs = 0; phoneMs = 0; userMs = 0 } else aiMs += gap
+      turns++
+      callAt = now()
+      callUserMs = userMs
+    }
+    try {
+      return what()
+    } finally {
+      synchronized(lock) {
+        phoneMs += (now() - callAt - (userMs - callUserMs)).coerceAtLeast(0)
+        returnedAt = now()
+      }
+    }
+  }
 
   fun isUnattended() = synchronized(lock) { unattended }
 
@@ -91,6 +129,8 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
     if (change.has("unattended")) unattended = change.getBoolean("unattended")
     if (change.has("model")) model = change.getString("model")
     if (change.optBoolean("forgetVision")) vision.clear()
+    if (change.has("skipAnimations")) skipAnimations = change.getBoolean("skipAnimations")
+    change.optJSONObject("tuning")?.let { tuning = Tuning.from(it) }
     save()
   }
 
@@ -99,6 +139,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
 
   fun stop() = synchronized(lock) {
     stoppedAt = now()
+    returnedAt = 0
     lastUsedAt = 0
     allowedAt = 0
     barSeenAt = 0
@@ -109,6 +150,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
 
   /** The agent finished. Unlike [stop], it may start again. */
   fun finish() = synchronized(lock) {
+    returnedAt = 0
     lastUsedAt = 0
     allowedAt = 0
     barSeenAt = 0
@@ -130,7 +172,9 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
       if (stoppedAt != 0L && now() - stoppedAt < STOP_HOLDS_MS) throw Stopped()
       if (pausedAt == 0L || now() - pausedAt > PAUSE_MS) break
       lastUsedAt = now()
+      val from = now()
       lock.wait(200)
+      userMs += now() - from
     }
   }
 
@@ -200,6 +244,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
     val q = Question(++questions, text, options, access)
     question = q
     val deadline = System.currentTimeMillis() + timeoutMs
+    val from = now()
     try {
       while (q.answer == null) {
         checkStopped()
@@ -213,6 +258,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
       q.answer
     } finally {
       if (question === q) question = null
+      userMs += now() - from
       if (stoppedAt == 0L && !access) lastUsedAt = now()
     }
   }
@@ -232,6 +278,8 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
       .put("dock", dock)
       .put("hidden", hidden)
       .put("model", model)
+      .put("tuning", tuning.toJson())
+      .put("speed", if (turns == 0) JSONObject.NULL else JSONObject().put("turns", turns).put("aiMs", aiMs).put("phoneMs", phoneMs))
       .put("vision", vision[model] ?: JSONObject.NULL)
       .put("question", if (q == null) JSONObject.NULL else JSONObject().put("id", q.id).put("text", q.text).put("options", JSONArray(q.options)).put("access", q.access))
   }

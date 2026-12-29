@@ -56,7 +56,14 @@ class PhoneToolsTest {
     override fun apps(refresh: Boolean) = (if (refresh) listOf(AppInfo("Brand New", "com.fresh", "com.fresh/.A")).also { installed = true } else emptyList()) + listOf(AppInfo("Clock", "com.clock", "com.clock/.A"), AppInfo("Messages", "com.sms", "com.sms/.A"), AppInfo("Messenger", "com.fb", "com.fb/.A"), AppInfo("OpenCode", "me", "me/.A"))
     override fun openApp(app: AppInfo) { log.add("open ${app.packageName}"); pkg = app.packageName }
     override fun openLink(url: String): String? { log.add("link $url"); return null }
-    override fun settle(quietMs: Long, timeoutMs: Long) = Unit
+    /** Something on screen that never stops changing, such as a video. */
+    var restless = false
+    override fun settle(quietMs: Long, timeoutMs: Long): Boolean { settles.add(timeoutMs); return !restless }
+    val settles = mutableListOf<Long>()
+    var tuned: Tuning? = null
+    override fun tune(tuning: Tuning) { tuned = tuning }
+    @Volatile var moving = true
+    override fun animations(on: Boolean) { moving = on }
   }
 
   private val screen = FakeScreen()
@@ -105,8 +112,7 @@ class PhoneToolsTest {
   // --- Eyesight ---
 
   @Test fun aModelThatReadsThePictureGetsScreenshots() {
-    assertTrue(call("tap", """{"element":1}""").contains("Call setup"))
-    val test = raw("setup")
+    val test = raw("tap", """{"element":1}""")
     assertEquals(1, images(test))
     assertTrue(call("setup", """{"code":"${readPicture(test)}"}""").contains("You can see pictures"))
     assertEquals(1, images(raw("screen")))
@@ -590,5 +596,142 @@ class PhoneToolsTest {
     assertEquals(emptyList<String?>(), VoiceTyping.order(false, emptyList<String>()) { it })
     assertFalse("silence is not a broken service", VoiceTyping.isServiceProblem(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
     assertTrue(VoiceTyping.isServiceProblem(android.speech.SpeechRecognizer.ERROR_CLIENT))
+  }
+
+  // --- Speed ---
+
+  @Test fun aKnownModelStartsWithoutSetup() {
+    state.setCanSee(false)
+    assertTrue(call("steps", """{"steps":[{"tool":"open","app":"Clock"}]}""").startsWith("App: com.clock"))
+  }
+
+  @Test fun anUnknownModelGetsTheTestAtOnce() {
+    val r = raw("open", """{"app":"Clock"}""")
+    assertEquals(1, images(r))
+    assertTrue("nothing happened yet", screen.log.isEmpty())
+    assertTrue(call("setup", """{"code":"${readPicture(r)}"}""").startsWith("Ready"))
+  }
+
+  @Test fun aRestlessScreenIsNotWaitedOutInFull() {
+    ready()
+    screen.restless = true
+    val from = System.currentTimeMillis()
+    assertTrue(call("screen").contains("Wi-Fi"))
+    assertTrue("${System.currentTimeMillis() - from}", System.currentTimeMillis() - from < 700)
+  }
+
+  @Test fun aSpinnerIsWaitedFor() {
+    ready()
+    val nodes = screen.nodes
+    screen.nodes = listOf(UiNode("view", box = Box(300, 700, 400, 800), loading = true))
+    Thread { Thread.sleep(300); screen.nodes = nodes }.start()
+    assertTrue(call("screen").contains("Wi-Fi"))
+  }
+
+  @Test fun theNextThingIsTappedAsSoonAsItHoldsStill() {
+    ready()
+    screen.restless = true
+    assertTrue(call("steps", """{"steps":[{"tool":"tap","text":"Wireless earbuds"},{"tool":"tap","text":"Wi-Fi"}]}""").startsWith("App:"))
+    assertEquals(listOf("360,250 x1", "360,650 x1"), screen.log)
+  }
+
+  @Test fun animationsComeBackWhenTheTaskEnds() {
+    ready()
+    state.configure(JSONObject().put("skipAnimations", true))
+    call("screen")
+    fun until(want: Boolean) { val end = System.currentTimeMillis() + 5_000; while (screen.moving != want && System.currentTimeMillis() < end) Thread.sleep(10); assertEquals(want, screen.moving) }
+    until(false)
+    state.stop()
+    until(true)
+  }
+
+  @Test fun theStopwatchKeepsThinkingAndPhoneApart() {
+    var now = 1_000L
+    val s = ControlState(now = { now })
+    s.timed { now += 300 }
+    now += 5_000
+    s.timed { now += 700 }
+    val speed = s.describe().getJSONObject("speed")
+    assertEquals(listOf(2, 5_000, 1_000), listOf("turns", "aiMs", "phoneMs").map { speed.getInt(it) })
+    s.finish()
+    now += 2_000
+    s.timed { now += 100 }
+    assertEquals("a new task starts from zero", 0, s.describe().getJSONObject("speed").getInt("aiMs"))
+  }
+
+  @Test fun calibrationSurvivesARestart() {
+    val file = java.io.File.createTempFile("control", ".json")
+    ControlState(file).configure(JSONObject().put("tuning", Tuning(quietMs = 90, at = 5).toJson()).put("skipAnimations", true))
+    val again = ControlState(file)
+    assertEquals(90, again.tuning().quietMs)
+    assertTrue(again.skipsAnimations())
+    file.delete()
+  }
+
+  @Test fun damagedCalibrationIsHarmless() {
+    val t = Tuning.from(JSONObject("""{"quietMs":-5,"reactionMaxMs":9999999,"scaleX":0,"scaleY":"x","offsetX":1e9}"""))
+    assertTrue(t.straight)
+    assertEquals(60, t.quietMs)
+    assertEquals(2_000, t.reactionMaxMs)
+  }
+
+  @Test fun anAppThatIsStillOpeningIsWaitedFor() {
+    ready()
+    val nodes = screen.nodes
+    screen.nodes = emptyList()
+    Thread { Thread.sleep(400); screen.nodes = nodes }.start()
+    assertTrue(call("steps", """{"steps":[{"tool":"open","app":"Clock"},{"tool":"tap","text":"Wi-Fi"}]}""").contains("Wi-Fi"))
+    assertEquals(listOf("open com.clock", "360,650 x1"), screen.log)
+  }
+
+  @Test fun aGameWithNothingToReadIsWaitedForOnce() {
+    ready()
+    screen.nodes = emptyList()
+    call("screen")
+    val from = System.currentTimeMillis()
+    call("screen")
+    assertTrue(System.currentTimeMillis() - from < 1_000)
+  }
+
+  @Test fun anAppIsPicturedOnceWhileSwitching() {
+    ready(sees = true)
+    call("open", """{"app":"Clock"}""")
+    call("open", """{"app":"Messages"}""")
+    val before = screen.pictures
+    call("open", """{"app":"Clock"}""")
+    assertEquals(before, screen.pictures)
+  }
+
+  @Test fun goingBackIsTriedAgain() {
+    val said = java.util.concurrent.LinkedBlockingQueue<String>()
+    var busy = 1
+    val q = QuickThinking { _, _, variant -> said.add("$variant"); variant != "max" || busy-- <= 0 }
+    q.expect(JSONObject("""{"session":"s","quick":"low","model":{"providerID":"p","modelID":"m","variant":"max"}}"""))
+    q.phoneUsed(); q.ready(); q.ended("s")
+    assertEquals(listOf("low", "max", "max"), (1..3).map { said.poll(4, java.util.concurrent.TimeUnit.SECONDS) })
+    assertNull(said.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS))
+  }
+
+  @Test fun aChatThinksLightlyOnlyWhileItUsesThePhone() {
+    val said = java.util.concurrent.LinkedBlockingQueue<String>()
+    val q = QuickThinking { session, _, variant -> said.add("$session $variant"); true }
+    fun next() = said.poll(2, java.util.concurrent.TimeUnit.SECONDS)
+    fun chat(quick: String, variant: String) = JSONObject("""{"session":"s","quick":"$quick","model":{"providerID":"p","modelID":"m","variant":"$variant"}}""")
+    q.expect(chat("low", "max"))
+    q.ended("s")
+    repeat(3) { q.phoneUsed() }
+    assertEquals("once, however many taps", "s low", next())
+    q.ended("another chat")
+    q.ended("s")
+    assertEquals("s max", next())
+    q.phoneUsed()
+    assertEquals("the next message from the overlay", "s low", next())
+    q.ended()
+    assertEquals("s max", next())
+    q.expect(chat("low", ""))
+    q.phoneUsed(); q.ended()
+    assertEquals(listOf("s low", "s null"), listOf(next(), next()))
+    for (nothing in listOf(chat("low", "low"), chat("", "max"), JSONObject())) { q.expect(nothing); q.phoneUsed(); q.ended() }
+    assertNull(said.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS))
   }
 }

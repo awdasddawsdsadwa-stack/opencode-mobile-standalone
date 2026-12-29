@@ -27,7 +27,8 @@ object AssistantConfig {
 
   /** What the helper has to know. Its own copy goes missing when the phone's temporary folder is cleared. */
   fun controlSettings(config: JSONObject): JSONObject =
-    JSONObject().put("mode", phoneMode(config)).put("unattended", config.optBoolean("unattended"))
+    JSONObject().put("mode", phoneMode(config)).put("unattended", config.optBoolean("unattended")).put("skipAnimations", config.optBoolean("skipAnimations"))
+      .apply { config.optJSONObject("tuning")?.let { put("tuning", it) } }
 
   /** Names a model for the eyesight test, which is remembered per model. */
   fun modelKey(config: JSONObject): String =

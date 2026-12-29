@@ -110,6 +110,14 @@ export interface PhoneControlStatus {
   vision: boolean | null
   speak: boolean
   isDefaultAssistant: boolean
+  /** Chats use their model's lightest thinking for as long as they use the phone. */
+  quickThinking: boolean
+  /** The phone's animations are off while the agent works, and back on afterwards. */
+  skipAnimations: boolean
+  /** What was measured. Null until calibrated. */
+  calibration?: { at: number; readMs: number; reactionMs: number; animationMs: number; corrected: boolean } | null
+  /** Where the time of the last task went. */
+  speed?: { turns: number; aiMs: number; phoneMs: number } | null
 }
 
 /** What Android has to allow for voice, alerts and the bar over other apps. */
@@ -126,6 +134,8 @@ export interface AssistantOptions {
   speak?: boolean
   alerts?: Record<string, boolean>
   skipApprovals?: boolean
+  quickThinking?: boolean
+  skipAnimations?: boolean
 }
 
 interface StandaloneRuntimeNative {
@@ -170,6 +180,8 @@ interface StandaloneRuntimeNative {
   /** Going to or from off, the engine has to restart before it knows. */
   setPhoneControl(mode: PhoneMode): Promise<PhoneControlStatus>
   setPhoneUnattended(on: boolean): Promise<PhoneControlStatus>
+  /** Takes the screen for some seconds, on a test page of our own. Rejects with a reason to show. */
+  calibratePhoneControl(): Promise<PhoneControlStatus>
   /** JSON of AssistantOptions. */
   setAssistantOptions(json: string): Promise<void>
   /** Call before a chat sends something, since it may use the phone. JSON of session, directory, agent and model. */

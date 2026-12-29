@@ -28,9 +28,10 @@ class BridgeServer(
   showRequest: () -> Unit = {},
   /** Where the engine is, for following what it does. */
   private val onEngine: (port: Int, password: String) -> Unit = { _, _ -> },
+  private val thinking: QuickThinking? = null,
 ) {
   private val tools = DeviceTools(shell)
-  private val phone = PhoneTools(screen, control, ownPackage, showBar, showRequest)
+  private val phone = PhoneTools(screen, control, ownPackage, showBar, showRequest, thinking)
   private val pool = Executors.newCachedThreadPool()
   @Volatile private var socket: ServerSocket? = null
 
@@ -84,6 +85,14 @@ class BridgeServer(
       "/status" -> BridgeHttp.write(out, 200, "application/json", JSONObject(info()).toString())
       "/exec-raw" -> execRaw(req, out)
       "/control" -> BridgeHttp.write(out, 200, "application/json", steer(req.body).toString())
+      "/calibrate" -> {
+        val result = runCatching { phone.calibrate() }
+        val body = result.fold(
+          { JSONObject().put("tuning", it.toJson()).put("skipAnimations", control.skipsAnimations()) },
+          { JSONObject().put("error", it.message ?: "It didn't work. Try again.") },
+        )
+        BridgeHttp.write(out, 200, "application/json", body.toString())
+      }
       "/shutdown" -> {
         BridgeHttp.write(out, if (onShutdown == null) 404 else 200, "application/json", "{}")
         onShutdown?.invoke()
@@ -101,10 +110,11 @@ class BridgeServer(
     val c = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
     c.optJSONObject("set")?.let { control.configure(it) }
     c.optJSONObject("engine")?.let { onEngine(it.getInt("port"), it.getString("password")) }
+    c.optJSONObject("chat")?.let { thinking?.expect(it) }
     when (c.optString("do")) {
-      "stop" -> control.stop()
+      "stop" -> { control.stop(); thinking?.ended() }
       "resume" -> control.resume()
-      "finish" -> control.finish()
+      "finish" -> { control.finish(); thinking?.ended() }
       "pause" -> control.pause()
       "unpause" -> control.unpause()
     }

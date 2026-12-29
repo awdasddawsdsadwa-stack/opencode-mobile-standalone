@@ -46,6 +46,14 @@
       android:excludeFromRecents="true"
       android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|uiMode" />
     <activity
+      android:name="expo.modules.standaloneruntime.CalibrationActivity"
+      android:exported="true"
+      android:permission="android.permission.DUMP"
+      android:theme="@android:style/Theme.Material.Light.NoActionBar"
+      android:taskAffinity="opencode.calibration"
+      android:excludeFromRecents="true"
+      android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|uiMode" />
+    <activity
       android:name="expo.modules.standaloneruntime.MicActivity"
       android:exported="false"
       android:theme="@style/OcInvisible"
