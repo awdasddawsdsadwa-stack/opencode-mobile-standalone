@@ -91,6 +91,7 @@ export default {
   dictate: unavailable as unknown as () => Promise<string | null>,
   installVoiceTyping: async () => false,
   calibratePhoneControl: unavailable as unknown as () => Promise<PhoneControlStatus>,
+  floatChat: async () => false,
   openAssistant: async () => {},
   makeDefaultAssistant: async () => false,
   addAssistantTile: async () => false,

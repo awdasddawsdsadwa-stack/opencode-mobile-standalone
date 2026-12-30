@@ -105,6 +105,14 @@ export async function preparePhoneControl(chat: PhoneChat) {
   await StandaloneRuntime.preparePhoneControl(JSON.stringify({ ...chat, quick })).catch(() => {})
 }
 
+/** Put a chat of this phone's engine in a small window over other apps, and make room for them. */
+export async function floatChat(chat: PhoneChat & { title?: string }) {
+  if (!StandaloneRuntime) return
+  const { model } = chat
+  const quick = model && quickVariant(useCatalog.getState().providers.find((p) => p.id === model.providerID)?.models.find((m) => m.id === model.modelID)?.variants)
+  await StandaloneRuntime.floatChat(JSON.stringify({ ...chat, quick }))
+}
+
 /** True when the user switched approvals off for the phone's own engine and that is where this chat runs. */
 export function skipsApprovals(): boolean {
   return useAssistant.getState().status?.skipApprovals === true && useConnections.getState().activeConnection?.id === BUILT_IN_ID

@@ -8,6 +8,7 @@ import * as ImagePicker from "expo-image-picker"
 import type BottomSheet from "@gorhom/bottom-sheet"
 import type { Theme } from "../../lib/theme"
 import StandaloneRuntime from "../../../modules/standalone-runtime"
+import { fastTwin } from "../../lib/fast-mode"
 import { useSpeech } from "../../lib/speech"
 import { useCatalog } from "../../stores/catalog"
 import { useTheme } from "../../stores/theme"
@@ -76,6 +77,8 @@ interface Props {
   placeholder: string
   maxInputHeight: number
   sheets: ComposerSheets
+  /** The chat this is in, so its choices are remembered there. */
+  sessionID?: string
   onBuiltinCommand: (trigger: string) => void
   builtinCommands: SlashCommand[]
   /** Shown above the input, e.g. the workspace chip. */
@@ -95,6 +98,7 @@ export function Composer({
   placeholder,
   maxInputHeight,
   sheets,
+  sessionID,
   onBuiltinCommand,
   builtinCommands,
   accessory,
@@ -151,6 +155,17 @@ export function Composer({
   const slashQuery = /^\/\S*$/.test(value) ? value.slice(1) : null
 
   const imageFailed = () => Alert.alert(t("session.alerts.imageFailedTitle"), t("session.alerts.imageFailedMessage"))
+
+  const siblings = model ? providers.find((p) => p.id === model.providerID)?.models : undefined
+  const fast = fastTwin(model?.modelID, siblings)
+  const toggleFast = () => {
+    if (!fast || !model) return
+    const { chooseModel, setVariant } = useCatalog.getState()
+    // The same model at another speed, so it keeps thinking as hard as before.
+    const keep = variant && siblings?.find((m) => m.id === fast.other)?.variants?.[variant] ? variant : null
+    chooseModel({ providerID: model.providerID, modelID: fast.other }, sessionID)
+    setVariant(keep, sessionID)
+  }
 
   const addPhotos = async (source: "library" | "camera") => {
     setAttachOpen(false)
@@ -249,6 +264,19 @@ export function Composer({
             {hasVariants ? (
               <Chip label={variant ?? t("session.toolbar.auto")} a11y={`${t("chat.variantPicker.title")}: ${variant ?? t("session.toolbar.auto")}`} onPress={() => sheets.variantRef.current?.expand()} testID="variant-chip" capitalize />
             ) : null}
+            {fast ? (
+              <Pressable
+                onPress={toggleFast}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: fast.on }}
+                accessibilityLabel={t("composer.fast")}
+                hitSlop={{ top: 6, bottom: 6 }}
+                style={({ pressed }) => [s.fast, fast.on && s.fastOn, pressed && s.chipPressed]}
+                testID="fast-chip"
+              >
+                <Ionicons name={fast.on ? "flash" : "flash-outline"} size={16} color={fast.on ? theme.interactive : theme.textWeak} />
+              </Pressable>
+            ) : null}
           </View>
           <IconButton
             icon={action.icon}
@@ -341,6 +369,8 @@ const createStyles = (t: Theme) =>
     chip: { flexDirection: "row", alignItems: "center", gap: 4, height: 34, paddingHorizontal: 10, borderRadius: 17 },
     chipShrink: { flexShrink: 1 },
     chipPressed: { backgroundColor: t.surfaceInteractiveWeak },
+    fast: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+    fastOn: { backgroundColor: t.surfaceInteractiveWeak },
     chipText: { fontSize: 14, color: t.textBase, flexShrink: 1 },
     capitalize: { textTransform: "capitalize" },
   })

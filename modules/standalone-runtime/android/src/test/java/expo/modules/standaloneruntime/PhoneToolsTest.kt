@@ -734,4 +734,23 @@ class PhoneToolsTest {
     for (nothing in listOf(chat("low", "low"), chat("", "max"), JSONObject())) { q.expect(nothing); q.phoneUsed(); q.ended() }
     assertNull(said.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS))
   }
+
+  @Test fun onlyServersOfAppsOnThisPhoneAreTriedAgainAndAgain() {
+    val config = """{"mcp":{"studio":{"type":"remote","url":"http://127.0.0.1:8090/mcp"},"six":{"type":"remote","url":"http://[::1]:1/x"},"off":{"type":"remote","url":"http://localhost:1/x","enabled":false},"web":{"type":"remote","url":"https://localhost.evil.com/mcp"},"cmd":{"type":"local","command":["a"]}}}"""
+    assertEquals(setOf("studio", "six"), AgentEnvironment.localMcps(config))
+    assertEquals(emptySet<String>(), AgentEnvironment.localMcps(null))
+  }
+
+  @Test fun anAccessTokenIsKeptWhenAServerIsSwitchedOff() {
+    val saved = AgentEnvironment.upsertMcp(null, "a", "remote", "https://x.io/mcp", true, mapOf("Authorization" to "Bearer t"))
+    val off = JSONObject(AgentEnvironment.upsertMcp(saved, "a", "remote", "https://x.io/mcp", false)).getJSONObject("mcp").getJSONObject("a")
+    assertEquals("Bearer t", off.getJSONObject("headers").getString("Authorization"))
+    assertEquals(false, off.getBoolean("enabled"))
+  }
+
+  @Test fun requestsReadTheSameFromBothEngines() {
+    assertEquals("bash: ls, pwd", AssistantClient.readRequest(JSONObject("""{"id":"1","action":"bash","resources":["ls","pwd"]}""")).what)
+    assertEquals("edit: a.lua", AssistantClient.readRequest(JSONObject("""{"id":"1","permission":"edit","patterns":["a.lua"]}""")).what)
+    assertEquals("Run a script?", AssistantClient.readRequest(JSONObject("""{"id":"1","action":"mcp","resources":[],"message":"Run a script?"}""")).what)
+  }
 }

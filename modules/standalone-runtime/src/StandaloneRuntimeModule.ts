@@ -202,7 +202,7 @@ interface StandaloneRuntimeNative {
   pushFileAdb(localPath: string, remotePath: string): Promise<boolean>
   pullFileAdb(remotePath: string, localPath: string): Promise<boolean>
   getMcpsAndSkills(): Promise<McpsAndSkillsResult>
-  saveMcpConfig(name: string, type: "remote" | "local", target: string, enabled: boolean): Promise<boolean>
+  saveMcpConfig(name: string, type: "remote" | "local", target: string, enabled: boolean, headers: Record<string, string> | null): Promise<boolean>
   deleteMcpConfig(name: string): Promise<boolean>
   saveSkill(name: string, content: string): Promise<boolean>
   deleteSkill(name: string): Promise<boolean>
@@ -218,6 +218,8 @@ interface StandaloneRuntimeNative {
   /** Call before a chat sends something, since it may use the phone. JSON of session, directory, agent and model. */
   preparePhoneControl(json: string): Promise<boolean>
   forgetPhoneVision(): Promise<PhoneControlStatus>
+  /** Keep a chat in a small window over other apps. JSON of session, title, directory, agent, model. False when Android's permission page opened instead. */
+  floatChat(json: string): Promise<boolean>
   getPermissions(): Promise<PermissionStatus>
   /** Android's page for "Display over other apps". */
   openOverlaySettings(): Promise<boolean>

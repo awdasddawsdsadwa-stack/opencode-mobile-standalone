@@ -15,7 +15,8 @@ import { SSEParser, SSE_DIAL_TIMEOUT_MS, SSE_LIVENESS_EVENT_TYPE } from "./sse"
 import { apiErrorFor, isAuthStatus } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
-import { fromIntegrations, type ProviderAuth, type SignInAttempt, type V2Integration } from "./provider-auth"
+import { signInMethods, type SignInMethod, fromIntegrations, type ProviderAuth, type SignInAttempt, type V2Integration } from "./provider-auth"
+import type { McpServer } from "./mcp"
 import { createV1Client } from "./sdk-v1"
 import { detectServerApi, type ProbeRequest, type ServerApi, type ServerIdentity } from "./api-detect"
 import {
@@ -980,6 +981,19 @@ function createV2Client(config: ClientConfig) {
       removeKey: async (provider: ProviderAuth) => {
         if (!provider.credentialID) throw new Error("This provider is set up outside the app")
         await request<void>(config, `/api/credential/${encodeURIComponent(provider.credentialID)}`, { method: "DELETE" })
+      },
+    },
+
+    mcp: {
+      /** Null when this engine can't say. */
+      list: async (): Promise<McpServer[] | null> => {
+        const body = await request<{ data: Array<{ name: string; status: { status: McpServer["status"]; error?: string }; integrationID?: string }> }>(config, appendQuery("/api/mcp", loc()))
+        return (body.data || []).map((m) => ({ name: m.name, status: m.status.status, error: m.status.error, integrationID: m.integrationID }))
+      },
+      connect: (name: string) => request<void>(config, appendQuery(`/api/experimental/mcp/${encodeURIComponent(name)}/connect`, loc()), { method: "POST", body: "{}" }),
+      signIns: async (integrationID: string): Promise<SignInMethod[]> => {
+        const { data } = await request<{ data: V2Integration }>(config, appendQuery(`/api/integration/${encodeURIComponent(integrationID)}`, loc()))
+        return signInMethods(data)
       },
     },
 

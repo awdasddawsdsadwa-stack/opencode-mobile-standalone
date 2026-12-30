@@ -344,6 +344,18 @@ class StandaloneRuntimeModule : Module() {
 
     // --- What Android has to allow ---
 
+    /** Keep a chat in a small window over other apps, and go back to the app that was open before. False when Android's permission is missing. */
+    AsyncFunction("floatChat") { json: String ->
+      val app = ctx()
+      if (!Settings.canDrawOverlays(app)) {
+        Assistant.openOverlaySettings(app)
+        return@AsyncFunction false
+      }
+      FloatingChat.open(app, JSONObject(json))
+      appContext.currentActivity?.let { a -> a.runOnUiThread { a.moveTaskToBack(true) } }
+      true
+    }
+
     AsyncFunction("getPermissions") {
       val app = ctx()
       mapOf(
@@ -426,12 +438,12 @@ class StandaloneRuntimeModule : Module() {
       }
     }
 
-    AsyncFunction("saveMcpConfig") { name: String, type: String, target: String, enabled: Boolean ->
+    AsyncFunction("saveMcpConfig") { name: String, type: String, target: String, enabled: Boolean, headers: Map<String, String>? ->
       val cleanName = name.trim()
       require(cleanName.isNotEmpty()) { "MCP name cannot be empty" }
       val file = File(OpenCodeServerService.configDir(ctx()), "opencode.json")
       val existing = if (file.isFile) file.readText() else null
-      AgentEnvironment.writeAtomic(file, AgentEnvironment.upsertMcp(existing, cleanName, type, target, enabled))
+      AgentEnvironment.writeAtomic(file, AgentEnvironment.upsertMcp(existing, cleanName, type, target, enabled, headers))
       true
     }
 

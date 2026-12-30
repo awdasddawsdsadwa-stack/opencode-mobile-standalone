@@ -66,6 +66,9 @@
       android:foregroundServiceType="microphone"
       android:permission="android.permission.DUMP" />
     <service
+      android:name="expo.modules.standaloneruntime.FloatingChat"
+      android:exported="false" />
+    <service
       android:name="expo.modules.standaloneruntime.AgentAlerts"
       android:exported="true"
       android:permission="android.permission.DUMP" />

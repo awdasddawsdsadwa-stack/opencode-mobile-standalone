@@ -173,7 +173,9 @@
       "speechDenied": "Allow the microphone for this app in Android's settings.",
       "speechMissing": "This phone has no voice typing that works here. Google's is free in the Play Store.",
       "speechInstall": "Install"
-    }
+    },
+    "float": "Keep this chat in a small window",
+    "floatFailed": "Couldn't float the chat"
   },
   "connection": {
     "shared": {
@@ -613,7 +615,8 @@
     "defaultModel": "Default model",
     "compactTitle": "Compact",
     "compactDescription": "Summarise this chat to free up context",
-    "commandFailed": "That command didn't run"
+    "commandFailed": "That command didn't run",
+    "fast": "Fast mode"
   },
   "workspace": {
     "title": "Workspace",

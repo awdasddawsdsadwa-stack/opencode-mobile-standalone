@@ -41,6 +41,13 @@ export interface V2Integration {
   connections?: Array<{ type?: string; id?: string; credentialID?: string }>
 }
 
+/** One that needs a form filled in first can't be started from here. */
+export function signInMethods(i: V2Integration): SignInMethod[] {
+  return (i.methods ?? [])
+    .flatMap((m) => (m.type === "oauth" && m.id && !m.form ? [{ id: m.id, label: m.label || i.name || i.id }] : []))
+    .sort((a, b) => SIGN_IN_ORDER.indexOf(a.id) - SIGN_IN_ORDER.indexOf(b.id))
+}
+
 export function fromIntegrations(items: V2Integration[]): ProviderAuth[] {
   return items
     .filter((i) => !i.id.startsWith("mcp_"))
@@ -51,10 +58,7 @@ export function fromIntegrations(items: V2Integration[]): ProviderAuth[] {
         name: i.name || i.id,
         connected: (i.connections?.length ?? 0) > 0,
         acceptsKey: Boolean(i.methods?.some((m) => m.type === "key")),
-        // One that needs a form filled in first can't be started from here.
-        signIns: (i.methods ?? [])
-          .flatMap((m) => (m.type === "oauth" && m.id && !m.form ? [{ id: m.id, label: m.label || i.name || i.id }] : []))
-          .sort((a, b) => SIGN_IN_ORDER.indexOf(a.id) - SIGN_IN_ORDER.indexOf(b.id)),
+        signIns: signInMethods(i),
         credentialID: saved?.credentialID ?? saved?.id,
       }
     })

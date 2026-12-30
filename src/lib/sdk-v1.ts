@@ -728,6 +728,12 @@ export function createV1Client(config: ClientConfig) {
       },
     },
 
+    mcp: {
+      list: async () => null,
+      connect: async () => {},
+      signIns: async () => [],
+    },
+
     config: {
       get: () => request<unknown>(config, "/config"),
     },

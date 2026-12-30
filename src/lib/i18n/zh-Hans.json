@@ -173,7 +173,9 @@
       "speechDenied": "请在 Android 设置中允许此应用使用麦克风。",
       "speechMissing": "此手机没有可用的语音输入。可在 Play 商店免费安装 Google 语音输入。",
       "speechInstall": "安装"
-    }
+    },
+    "float": "在小窗口中保留此聊天",
+    "floatFailed": "无法打开小窗口"
   },
   "connection": {
     "shared": {
@@ -613,7 +615,8 @@
     "defaultModel": "默认模型",
     "compactTitle": "压缩",
     "compactDescription": "总结对话以释放上下文",
-    "commandFailed": "命令未能执行"
+    "commandFailed": "命令未能执行",
+    "fast": "快速模式"
   },
   "workspace": {
     "title": "工作区",

@@ -42,10 +42,11 @@ import {
 } from "../../src/components/chat"
 import { useSessions } from "../../src/stores/sessions"
 import StandaloneRuntime from "../../modules/standalone-runtime"
+import { floatChat } from "../../src/stores/assistant"
 import { useStandalone } from "../../src/stores/standalone"
 import { lastUsedModel } from "../../src/lib/session-model"
 import { useEvents, refreshPending, resyncStatuses } from "../../src/stores/events"
-import { useConnections } from "../../src/stores/connections"
+import { BUILT_IN_ID, useConnections } from "../../src/stores/connections"
 import { useAuth } from "../../src/stores/auth"
 import { useCatalog, modelToSend } from "../../src/stores/catalog"
 import { messagePartsToSelectableText } from "../../src/lib/message-text"
@@ -973,7 +974,10 @@ export default function SessionScreen() {
     showInfo: boolean
     isDark: boolean
     t: typeof t
+    canFloat: boolean
   } | null>(null)
+
+  const canFloat = useConnections((c) => c.activeConnection?.id === BUILT_IN_ID) && StandaloneRuntime !== null
 
   // Latest header deps, refreshed every commit before the apply effect
   // below runs, so a deferred apply always uses the newest values.
@@ -985,6 +989,22 @@ export default function SessionScreen() {
       showInfo,
       isDark,
       t,
+      canFloat,
+    }
+  })
+
+  const floatRef = useRef<() => Promise<void>>(async () => {})
+  useEffect(() => {
+    floatRef.current = async () => {
+      if (!currentSession) return
+      const chosen = modelToSend()
+      await floatChat({
+        session: currentSession.id,
+        title: currentSession.title,
+        directory: currentSession.directory,
+        agent: agent || undefined,
+        model: chosen ? { ...chosen, ...(variant ? { variant } : {}) } : undefined,
+      }).catch((err: unknown) => Alert.alert(t("session.floatFailed"), err instanceof Error ? err.message : String(err)))
     }
   })
 
@@ -1014,6 +1034,11 @@ export default function SessionScreen() {
           >
             {deps.costText ?? " "}
           </Text>
+          {deps.canFloat ? (
+            <TouchableOpacity testID="session-float" onPress={() => void floatRef.current()} style={s.headerButton} accessibilityRole="button" accessibilityLabel={deps.t("session.float")}>
+              <Ionicons name="browsers-outline" size={21} color={theme.textBase} />
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             testID="session-info-toggle"
             onPress={() => setShowInfo((v) => !v)}
@@ -1376,6 +1401,7 @@ export default function SessionScreen() {
 
         <View style={[s.composer, { paddingBottom: bottomPadding }]}>
           <Composer
+            sessionID={id}
             value={input}
             onChange={setInput}
             attachments={attachments}

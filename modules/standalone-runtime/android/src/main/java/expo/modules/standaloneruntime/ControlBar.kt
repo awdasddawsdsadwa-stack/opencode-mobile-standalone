@@ -79,8 +79,11 @@ class ControlBar : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  /** The chat has a window of its own, so it needs neither a reply card nor a button here. */
+  private val floating get() = !talking && FloatingChat.live != null
+
   /** Whether a reply appears here. If not, it has to be a notification. */
-  val showsReplies get() = !closed && (wasActive && !barHidden || talking) && Settings.canDrawOverlays(this)
+  val showsReplies get() = !closed && !floating && (wasActive && !barHidden || talking) && Settings.canDrawOverlays(this)
 
   override fun onCreate() {
     super.onCreate()
@@ -151,8 +154,8 @@ class ControlBar : Service() {
           stepInShade(state.optString("step"), state.optBoolean("hidden"))
         }
         now < holdUntil && !wasActive -> Unit
-        now < replyUntil && !AgentAlerts.onScreen() -> { clearShade(); showReply(Assistant.state.reply) }
-        talking || now < chatUntil && Assistant.state.session != null -> {
+        now < replyUntil && !floating && !AgentAlerts.onScreen() -> { clearShade(); showReply(Assistant.state.reply) }
+        talking || !floating && now < chatUntil && Assistant.state.session != null -> {
           clearShade()
           // The app and the panel have the conversation themselves.
           if (AgentAlerts.onScreen()) hide() else showChat()

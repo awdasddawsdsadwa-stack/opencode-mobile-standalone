@@ -125,7 +125,7 @@ interface StandaloneState extends StandalonePrefs {
   requestBackground: () => Promise<void>
   execShell: (command: string, useAdb: boolean) => Promise<{ exitCode: number; stdout: string; stderr: string }>
   loadExtensions: () => Promise<void>
-  saveMcp: (name: string, type: "remote" | "local", target: string, enabled: boolean) => Promise<void>
+  saveMcp: (name: string, type: "remote" | "local", target: string, enabled: boolean, headers?: Record<string, string>) => Promise<void>
   deleteMcp: (name: string) => Promise<void>
   saveSkill: (name: string, content: string) => Promise<void>
   deleteSkill: (name: string) => Promise<void>
@@ -625,9 +625,9 @@ export const useStandalone = create<StandaloneState>((set, get) => ({
     }
   },
 
-  saveMcp: async (name, type, target, enabled) => {
+  saveMcp: async (name, type, target, enabled, headers) => {
     if (!StandaloneRuntime) return
-    await StandaloneRuntime.saveMcpConfig(name, type, target, enabled)
+    await StandaloneRuntime.saveMcpConfig(name, type, target, enabled, headers ?? null)
     await get().loadExtensions()
   },
 

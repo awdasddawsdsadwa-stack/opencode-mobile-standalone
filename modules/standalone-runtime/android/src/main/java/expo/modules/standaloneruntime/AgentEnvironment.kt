@@ -310,13 +310,20 @@ alias ll='ls -la'
     return out
   }
 
+  /** Servers other apps on this phone provide. They come and go with those apps. */
+  fun localMcps(configText: String?): Set<String> = parseMcps(configText)
+    .filter { it["enabled"] == true && it["type"] == "remote" && LOCAL.containsMatchIn(it["target"].toString()) }.map { it["name"].toString() }.toSet()
+
+  private val LOCAL = Regex("""^https?://(localhost|127\.\d+\.\d+\.\d+|\[::1])[:/]""", RegexOption.IGNORE_CASE)
+
   /** Update one MCP entry in place, keeping fields the settings screen doesn't show. */
-  fun upsertMcp(configText: String?, name: String, type: String, target: String, enabled: Boolean): String {
+  fun upsertMcp(configText: String?, name: String, type: String, target: String, enabled: Boolean, headers: Map<String, String>? = null): String {
     val root = if (configText.isNullOrBlank()) JSONObject() else JSONObject(configText)
     val mcp = root.optJSONObject("mcp") ?: JSONObject()
     val entry = mcp.optJSONObject(name)?.takeIf { it.optString("type", type) == type } ?: JSONObject()
     entry.put("type", type).put("enabled", enabled)
     if (type == "remote") entry.put("url", target.trim()) else entry.put("command", JSONArray(splitCommand(target)))
+    if (headers != null) if (headers.isEmpty()) entry.remove("headers") else entry.put("headers", JSONObject(headers))
     mcp.put(name, entry)
     root.put("mcp", mcp)
     return root.toString(2)

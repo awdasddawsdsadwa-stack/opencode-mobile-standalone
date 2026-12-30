@@ -155,7 +155,7 @@ object Assistant {
   /** Whoever asked may be anywhere by now: the panel or the bar shows the reply, else it is a notification. */
   private fun deliver(app: Context, reply: String) {
     // Looking at the chat itself, they see the reply already.
-    main.post { if (!panelOpen && !AgentAlerts.onScreen() && ControlBar.live?.showsReplies != true) AgentAlerts.reply(app, AssistantClient.speakable(reply)) }
+    main.post { if (!panelOpen && !AgentAlerts.onScreen() && ControlBar.live?.showsReplies != true && FloatingChat.live?.shows(state.session.orEmpty()) != true) AgentAlerts.reply(app, AssistantClient.speakable(reply)) }
   }
 
   private fun exchange(app: Context, mine: Int, start: (AssistantClient) -> String): String? {

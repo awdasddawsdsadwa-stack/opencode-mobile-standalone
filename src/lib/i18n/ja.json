@@ -173,7 +173,9 @@
       "speechDenied": "Android の設定で、このアプリのマイクを許可してください。",
       "speechMissing": "この端末で使える音声入力がありません。Google の音声入力は Play ストアから無料で入手できます。",
       "speechInstall": "インストール"
-    }
+    },
+    "float": "このチャットを小窓で表示",
+    "floatFailed": "小窓にできませんでした"
   },
   "connection": {
     "shared": {
@@ -613,7 +615,8 @@
     "defaultModel": "標準モデル",
     "compactTitle": "要約して圧縮",
     "compactDescription": "会話を要約してコンテキストを空ける",
-    "commandFailed": "コマンドを実行できませんでした"
+    "commandFailed": "コマンドを実行できませんでした",
+    "fast": "高速モード"
   },
   "workspace": {
     "title": "ワークスペース",

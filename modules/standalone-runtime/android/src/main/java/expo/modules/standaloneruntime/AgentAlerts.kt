@@ -64,7 +64,8 @@ class AgentAlerts : Service() {
       }
       if (config.optJSONObject("alerts")?.optBoolean(a.kind, true) == false) return
       if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-      if (onScreen()) return
+      // The small window shows everything but the questions that have choices.
+      if (onScreen() || a.kind != "questions" && FloatingChat.live?.shows(a.session) == true) return
       // The panel or the bar is already telling them.
       if (a.session == Assistant.state.session && (Assistant.panelOpen || a.kind == "completed" || a.kind == "errors")) return
       // The helper and the engine service can both report the same thing, and 1.x says "idle" twice.

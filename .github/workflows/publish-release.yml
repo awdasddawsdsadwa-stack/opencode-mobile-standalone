@@ -11,7 +11,7 @@ on:
       tag:
         description: Version to publish
         required: true
-        default: v0.5.4
+        default: v0.5.5
 
 permissions:
   contents: write

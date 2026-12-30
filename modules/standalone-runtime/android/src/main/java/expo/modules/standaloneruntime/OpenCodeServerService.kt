@@ -223,7 +223,24 @@ class OpenCodeServerService : Service() {
       scheduleWithFixedDelay({ runCatching { AdbShellBridgeServer.start(bridgeToken) } }, 30, 30, TimeUnit.SECONDS)
       // A helper that restarted no longer knows where the engine is.
       scheduleWithFixedDelay({ runCatching { followEngine() } }, 5, 20, TimeUnit.SECONDS)
+      scheduleWithFixedDelay({ runCatching { reconnectMcps() } }, 15, 10, TimeUnit.SECONDS)
     }
+  }
+
+  private var mcpClient: Pair<String, AssistantClient>? = null
+
+  /** Another app's MCP server is only there while that app is open, and the engine gives up on it after one try. */
+  private fun reconnectMcps() {
+    val config = AssistantConfig.read(this)
+    val password = config.optString("password")
+    if (!running || password.isEmpty()) return
+    val file = File(configDir(this), "opencode.json")
+    val local = AgentEnvironment.localMcps(if (file.isFile) file.readText() else null) - "android_device" - "phone"
+    if (local.isEmpty()) return
+    val directory = config.optString("directory")
+    val key = "${config.optInt("port", 4096)} $password $directory"
+    val client = mcpClient?.takeIf { it.first == key }?.second ?: AssistantClient("http://127.0.0.1:${config.optInt("port", 4096)}", password, directory).also { mcpClient = key to it }
+    if (client.ready()) client.reconnectMcps { it in local }
   }
 
   private val watcher = AgentWatcher { AgentAlerts.post(this, it) }

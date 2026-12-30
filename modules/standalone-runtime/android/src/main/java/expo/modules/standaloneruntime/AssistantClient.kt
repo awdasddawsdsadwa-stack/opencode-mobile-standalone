@@ -71,6 +71,30 @@ class AssistantClient(private val base: String, password: String, private val di
     if (v2 == true) call("POST", "/api/session/$session/interrupt", JSONObject()) else call("POST", scoped("/session/$session/abort"), JSONObject())
   }
 
+  /** Something the agent wants to do and may not without the user. */
+  class Request(val id: String, val what: String)
+
+  /** The oldest unanswered one. 1.x lists them for all chats together. */
+  fun asked(session: String): Request? {
+    val list = if (v2 == true) JSONObject(call("GET", "/api/session/$session/permission", null)).getJSONArray("data") else JSONArray(call("GET", scoped("/permission"), null))
+    return (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.optString("sessionID") == session }?.let { readRequest(it) }
+  }
+
+  fun decide(session: String, request: String, decision: String) {
+    if (v2 == true) call("POST", "/api/session/$session/permission/$request/reply", JSONObject().put("decision", decision))
+    else call("POST", scoped("/permission/$request/reply"), JSONObject().put("reply", decision))
+  }
+
+  /** Try MCP servers again that weren't there before. The engine itself only tries once, when it starts. Returns the ones tried. */
+  fun reconnectMcps(which: (String) -> Boolean): List<String> {
+    if (v2 != true) return emptyList()
+    val where = if (directory.isEmpty()) "" else "?location%5Bdirectory%5D=" + URLEncoder.encode(directory, "UTF-8")
+    val list = JSONObject(call("GET", "/api/mcp$where", null)).getJSONArray("data")
+    val down = (0 until list.length()).map { list.getJSONObject(it) }.filter { it.optJSONObject("status")?.optString("status") == "failed" }.map { it.getString("name") }.filter(which)
+    down.forEach { call("POST", "/api/experimental/mcp/${URLEncoder.encode(it, "UTF-8").replace("+", "%20")}/connect$where", JSONObject()) }
+    return down
+  }
+
   /** Say yes to one tool approval. */
   fun approve(session: String, request: String) {
     if (v2 == true) call("POST", "/api/session/$session/permission/$request/reply", JSONObject().put("decision", "once"))
@@ -156,6 +180,13 @@ class AssistantClient(private val base: String, password: String, private val di
         if (before != null && !before.mine && !t.mine) out[out.size - 1] = Turn(false, before.text + "\n\n" + t.text) else out.add(t)
       }
       return out.takeLast(MAX_TURNS)
+    }
+
+    fun readRequest(r: JSONObject): Request {
+      val list = r.optJSONArray("resources") ?: r.optJSONArray("patterns")
+      val things = (0 until (list?.length() ?: 0)).joinToString(", ") { list!!.optString(it) }
+      val action = r.optString("action").ifEmpty { r.optString("permission") }
+      return Request(r.getString("id"), r.optString("message").ifEmpty { listOf(action, things).filter { it.isNotEmpty() }.joinToString(": ") }.take(400))
     }
 
     fun turnsV2(newestFirst: JSONArray): List<Turn> = join(
