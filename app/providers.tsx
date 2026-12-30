@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTranslation } from "react-i18next"
 import { BottomCard, Button, Field, Notice, Row } from "../src/components/ui"
+import { ProviderSignIn } from "../src/components/ProviderSignIn"
 import { sortProviders, type ProviderAuth } from "../src/lib/provider-auth"
 import type { Theme } from "../src/lib/theme"
 import { useCatalog } from "../src/stores/catalog"
@@ -104,11 +105,24 @@ export default function ProvidersScreen() {
 
       <BottomCard visible={selected !== null} onClose={close} title={selected?.name}>
         <View style={s.form}>
+          {selected && client && selected.signIns?.length ? (
+            <ProviderSignIn
+              key={selected.id}
+              client={client}
+              providerID={selected.id}
+              methods={selected.signIns}
+              onDone={() =>
+                void run(async () => {
+                  Alert.alert(t("providers.connected"), t("providers.signedIn", { name: selected.name }))
+                })
+              }
+            />
+          ) : null}
           {selected?.acceptsKey ? (
             <>
-              <Field label={t("providers.apiKey")} value={key} onChangeText={setKey} secureTextEntry autoFocus autoComplete="off" importantForAutofill="no" testID="provider-key" />
+              <Field label={t("providers.apiKey")} value={key} onChangeText={setKey} secureTextEntry autoFocus={!selected.signIns?.length} autoComplete="off" importantForAutofill="no" testID="provider-key" />
               <Button
-                kind="primary"
+                kind={selected.signIns?.length ? "secondary" : "primary"}
                 title={t("providers.connect")}
                 busy={busy}
                 disabled={!key.trim()}
@@ -116,7 +130,7 @@ export default function ProvidersScreen() {
                 onPress={() => void run(() => client!.provider.setKey(selected.id, key.trim()))}
               />
             </>
-          ) : (
+          ) : selected?.signIns?.length ? null : (
             <Notice kind="info">{t("providers.needsBrowser")}</Notice>
           )}
           {selected?.connected && (selected.credentialID || connection?.api === "v1") ? (

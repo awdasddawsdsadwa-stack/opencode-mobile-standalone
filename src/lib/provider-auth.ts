@@ -5,14 +5,39 @@ export interface ProviderAuth {
   connected: boolean
   /** Whether pasting an API key works. Others need a browser sign-in on the server. */
   acceptsKey: boolean
+  /** Ways to sign in on the provider's own page, best first. */
+  signIns?: SignInMethod[]
   /** Set when the app can remove the key again (2.x). */
   credentialID?: string
 }
 
+export interface SignInMethod {
+  id: string
+  label: string
+}
+
+/** A sign-in the engine is waiting on. */
+export interface SignInAttempt {
+  attemptID: string
+  url: string
+  instructions: string
+  /** When the browser couldn't reach the engine, the address it ended up at can be pasted instead. */
+  paste: boolean
+  expires: number
+}
+
+/** The code in "Enter code: ABCD-1234", for methods that show one. */
+export function signInCode(instructions: string): string | null {
+  return /code:?\s+([A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+)/i.exec(instructions)?.[1] ?? null
+}
+
+// The newest ChatGPT sign-in is known to refuse some Business accounts, so the one that works for most goes first.
+const SIGN_IN_ORDER = ["chatgpt-browser", "chatgpt-token-sharing", "chatgpt-headless"]
+
 export interface V2Integration {
   id: string
   name: string
-  methods?: Array<{ type: string }>
+  methods?: Array<{ type: string; id?: string; label?: string; form?: unknown }>
   connections?: Array<{ type?: string; id?: string; credentialID?: string }>
 }
 
@@ -26,6 +51,10 @@ export function fromIntegrations(items: V2Integration[]): ProviderAuth[] {
         name: i.name || i.id,
         connected: (i.connections?.length ?? 0) > 0,
         acceptsKey: Boolean(i.methods?.some((m) => m.type === "key")),
+        // One that needs a form filled in first can't be started from here.
+        signIns: (i.methods ?? [])
+          .flatMap((m) => (m.type === "oauth" && m.id && !m.form ? [{ id: m.id, label: m.label || i.name || i.id }] : []))
+          .sort((a, b) => SIGN_IN_ORDER.indexOf(a.id) - SIGN_IN_ORDER.indexOf(b.id)),
         credentialID: saved?.credentialID ?? saved?.id,
       }
     })

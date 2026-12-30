@@ -650,7 +650,28 @@
     "remove": "キーを削除",
     "needsBrowser": "ターミナルからサインイン: opencode auth login",
     "failed": "うまくいきませんでした",
-    "waiting": "エンジンの起動を待っています…"
+    "waiting": "エンジンの起動を待っています…",
+    "finishInBrowser": "ブラウザで手続きを終えてから、ここに戻ってください。完了は自動で認識されます。",
+    "enterCode": "開いたページでこのコードを入力してください:",
+    "copyAndOpen": "コードをコピーしてページを開く",
+    "openAgain": "ページをもう一度開く",
+    "pasteAddress": "ブラウザにエラーが表示されたら、そのアドレスをここに貼り付けてください",
+    "signInExpired": "時間切れになりました。もう一度お試しください。",
+    "signedIn": "{{name}} に接続しました。モデルは一覧から選べます。",
+    "methods": {
+      "chatgpt-browser": {
+        "title": "ChatGPT でサインイン (Codex)",
+        "hint": "ChatGPT のプランを使います。Business はまずこちら"
+      },
+      "chatgpt-token-sharing": {
+        "title": "ChatGPT でサインイン (新)",
+        "hint": "OpenAI の新しい方式。一部の Business では使えません"
+      },
+      "chatgpt-headless": {
+        "title": "コードでサインイン",
+        "hint": "他の方法でアプリに戻れない場合"
+      }
+    }
   },
   "background": {
     "title": "バックグラウンドで動作を続ける",

@@ -650,7 +650,28 @@
     "remove": "Remove key",
     "needsBrowser": "Sign in from the terminal: opencode auth login",
     "failed": "That didn't work",
-    "waiting": "Waiting for the engine…"
+    "waiting": "Waiting for the engine…",
+    "finishInBrowser": "Finish in your browser, then come back here. This page notices by itself.",
+    "enterCode": "Enter this code on the page that opens:",
+    "copyAndOpen": "Copy the code and open the page",
+    "openAgain": "Open the page again",
+    "pasteAddress": "If the browser shows an error page, paste its address here",
+    "signInExpired": "That sign-in ran out of time. Try again.",
+    "signedIn": "{{name}} is connected. Its models are in the model list now.",
+    "methods": {
+      "chatgpt-browser": {
+        "title": "Sign in with ChatGPT (Codex)",
+        "hint": "Uses your ChatGPT plan. Best first try for Business"
+      },
+      "chatgpt-token-sharing": {
+        "title": "Sign in with ChatGPT (new)",
+        "hint": "OpenAI's newer sign-in. Some Business accounts are refused"
+      },
+      "chatgpt-headless": {
+        "title": "Sign in with a code",
+        "hint": "If the others don't come back to the app"
+      }
+    }
   },
   "background": {
     "title": "Keep working in the background",

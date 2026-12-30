@@ -15,7 +15,7 @@ import { SSEParser, SSE_DIAL_TIMEOUT_MS, SSE_LIVENESS_EVENT_TYPE } from "./sse"
 import { apiErrorFor, isAuthStatus } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
-import { fromIntegrations, type ProviderAuth, type V2Integration } from "./provider-auth"
+import { fromIntegrations, type ProviderAuth, type SignInAttempt, type V2Integration } from "./provider-auth"
 import { createV1Client } from "./sdk-v1"
 import { detectServerApi, type ProbeRequest, type ServerApi, type ServerIdentity } from "./api-detect"
 import {
@@ -955,6 +955,28 @@ function createV2Client(config: ClientConfig) {
           method: "POST",
           body: JSON.stringify({ key }),
         }),
+      signIn: async (id: string, methodID: string): Promise<SignInAttempt> => {
+        const { data } = await request<{ data: { attemptID: string; url: string; instructions: string; paste?: boolean; time: { expires: number } } }>(
+          config,
+          appendQuery(`/api/integration/${encodeURIComponent(id)}/connect/oauth`, loc()),
+          { method: "POST", body: JSON.stringify({ methodID }) },
+        )
+        return { attemptID: data.attemptID, url: data.url, instructions: data.instructions, paste: data.paste === true, expires: Number(data.time.expires) }
+      },
+      signInStatus: async (id: string, attemptID: string) =>
+        (
+          await request<{ data: { status: string; message?: string } }>(
+            config,
+            appendQuery(`/api/integration/${encodeURIComponent(id)}/connect/oauth/${encodeURIComponent(attemptID)}`, loc()),
+          )
+        ).data,
+      completeSignIn: (id: string, attemptID: string, code: string) =>
+        request<void>(config, appendQuery(`/api/integration/${encodeURIComponent(id)}/connect/oauth/${encodeURIComponent(attemptID)}/complete`, loc()), {
+          method: "POST",
+          body: JSON.stringify({ code }),
+        }),
+      cancelSignIn: (id: string, attemptID: string) =>
+        request<void>(config, appendQuery(`/api/integration/${encodeURIComponent(id)}/connect/oauth/${encodeURIComponent(attemptID)}`, loc()), { method: "DELETE" }),
       removeKey: async (provider: ProviderAuth) => {
         if (!provider.credentialID) throw new Error("This provider is set up outside the app")
         await request<void>(config, `/api/credential/${encodeURIComponent(provider.credentialID)}`, { method: "DELETE" })

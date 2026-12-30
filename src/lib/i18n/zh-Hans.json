@@ -650,7 +650,28 @@
     "remove": "移除密钥",
     "needsBrowser": "请在终端登录：opencode auth login",
     "failed": "操作失败",
-    "waiting": "正在等待引擎…"
+    "waiting": "正在等待引擎…",
+    "finishInBrowser": "请在浏览器中完成登录，然后回到这里，应用会自动识别。",
+    "enterCode": "请在打开的页面中输入此代码：",
+    "copyAndOpen": "复制代码并打开页面",
+    "openAgain": "重新打开页面",
+    "pasteAddress": "如果浏览器显示错误页面，请将其地址粘贴到这里",
+    "signInExpired": "登录已超时，请重试。",
+    "signedIn": "{{name}} 已连接，其模型已在列表中。",
+    "methods": {
+      "chatgpt-browser": {
+        "title": "使用 ChatGPT 登录 (Codex)",
+        "hint": "使用你的 ChatGPT 套餐。Business 建议先试这个"
+      },
+      "chatgpt-token-sharing": {
+        "title": "使用 ChatGPT 登录 (新)",
+        "hint": "OpenAI 的新登录方式，部分 Business 账户会被拒绝"
+      },
+      "chatgpt-headless": {
+        "title": "使用代码登录",
+        "hint": "其他方式无法返回应用时使用"
+      }
+    }
   },
   "background": {
     "title": "在后台继续运行",

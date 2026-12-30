@@ -1,0 +1,4 @@
+v0.5.4
+
+- Sign in with ChatGPT to use your plan, under AI providers > OpenAI. It opens OpenAI's own page, so the app never sees your password
+- Browser sign-in for other providers that offer it
