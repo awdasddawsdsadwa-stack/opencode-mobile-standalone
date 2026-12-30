@@ -424,7 +424,9 @@
     },
     "modelPicker": {
       "title": "Select Model",
-      "searchPlaceholder": "Search models..."
+      "searchPlaceholder": "Search models...",
+      "chatOnly": "Chat only, can't use tools",
+      "canUseTools": "Can use tools"
     },
     "variantPicker": {
       "title": "Reasoning Effort",
@@ -618,7 +620,9 @@
     "compactTitle": "Compact",
     "compactDescription": "Summarise this chat to free up context",
     "commandFailed": "That command didn't run",
-    "fast": "Fast mode"
+    "fast": "Fast mode",
+    "noTools": "This model can only talk. It can't use tools, so it can't change files or use your phone. Pick another model for that.",
+    "lowMemory": "Your PC lets this model remember only {{tokens}} tokens, so it loses its instructions and tools. Set the context length to 32k in Ollama or LM Studio on the PC."
   },
   "workspace": {
     "title": "Workspace",

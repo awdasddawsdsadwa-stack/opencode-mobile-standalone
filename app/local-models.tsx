@@ -4,7 +4,8 @@ import { useFocusEffect } from "expo-router"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import StandaloneRuntime from "../modules/standalone-runtime"
 import { Button, Field, Notice, Row, Section } from "../src/components/ui"
-import { addressesOf, cleanAddress, LEAST_CONTEXT, loadedContext, LM_STUDIO_PORT, OLLAMA_PORT, providerConfig, providerID, providerName, readServer, type LocalServer } from "../src/lib/local-models"
+import { addressesOf, cleanAddress, LEAST_CONTEXT, loadedContext, LM_STUDIO_PORT, OLLAMA_PORT, providerConfig, providerID, providerName, readServer, runningContext, type LocalModel, type LocalServer } from "../src/lib/local-models"
+import { askPc } from "../src/lib/pc-request"
 import { useCatalog } from "../src/stores/catalog"
 import { BUILT_IN_ID, useConnections } from "../src/stores/connections"
 import { useStandalone } from "../src/stores/standalone"
@@ -17,24 +18,6 @@ interface Saved {
 }
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
-
-async function ask(url: string, key: string, body?: unknown, timeoutMs = 8000): Promise<unknown> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      method: body ? "POST" : "GET",
-      headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    })
-    if (res.status === 401 || res.status === 403) throw new Error("It wants an API key. Fill it in and try again.")
-    if (!res.ok) throw new Error(`It answered with an error (${res.status}).`)
-    return await res.json()
-  } finally {
-    clearTimeout(timer)
-  }
-}
 
 /** Use models that run on the user's own computer. */
 export default function LocalModelsScreen() {
@@ -50,6 +33,7 @@ export default function LocalModelsScreen() {
   const [found, setFound] = useState<LocalServer[] | null>(null)
   const [saved, setSaved] = useState<Saved[]>([])
   const [help, setHelp] = useState(false)
+  const [models, setModels] = useState<LocalModel[]>([])
 
   const load = useCallback(async () => {
     setSaved((await StandaloneRuntime?.getLocalProviders().catch(() => [])) ?? [])
@@ -69,11 +53,18 @@ export default function LocalModelsScreen() {
 
   /** Too little memory makes a model forget its instructions, such as that it works on a phone. */
   const checkMemory = async (server: LocalServer) => {
-    if (server.kind !== "ollama") return setMemory(null)
+    const get = (url: string, body?: unknown) => askPc(url, key.trim(), body, 180_000)
+    const first = server.models[0].id
     setMemory({ state: "checking" })
     // Loading a model from disk can take a while.
-    const context = await loadedContext(server.address, server.models[0].id, (url, body) => ask(url, key.trim(), body, 180_000)).catch(() => null)
+    const context = await (server.kind === "ollama" ? loadedContext(server.address, first, get) : runningContext(server.address, first, get)).catch(() => null)
     setMemory(context === null ? null : { state: "done", context })
+    // So the engine shortens long chats itself, before the PC cuts off their start.
+    if (context !== null && context >= LEAST_CONTEXT && server.models.some((m) => m.context > context)) {
+      const fitting = { ...server, models: server.models.map((m) => ({ ...m, context: Math.min(m.context, context) })) }
+      await StandaloneRuntime?.saveProviderConfig(providerID(server), JSON.stringify(providerConfig(fitting, key)))
+      refreshModels()
+    }
   }
 
   const save = async (server: LocalServer) => {
@@ -84,11 +75,10 @@ export default function LocalModelsScreen() {
     await load()
     refreshModels()
     void checkMemory(server)
-    const without = server.models.filter((m) => !m.tools).map((m) => m.id)
+    setModels(server.models)
     Alert.alert(
       "Connected",
       `${server.models.length === 1 ? "1 model is" : `${server.models.length} models are`} in the model list now, under “${providerName(id)}”.` +
-        (without.length ? `\n\nThese can chat, but can't change files or use tools: ${without.join(", ")}.` : "") +
         (onPhone ? "" : `\n\nYou're connected to ${connection?.name ?? "another computer"} now, so the AI works there. To let it work on this phone, switch to this phone.`),
       onPhone ? undefined : [{ text: "Not now", style: "cancel" }, { text: "Use this phone", onPress: () => void useStandalone.getState().ensureBuiltInServerRunning({ activate: true }) }],
     )
@@ -100,7 +90,7 @@ export default function LocalModelsScreen() {
     try {
       const nearby = (await StandaloneRuntime?.findOnNetwork([OLLAMA_PORT, LM_STUDIO_PORT])) ?? []
       const places = [...new Set([...nearby, ...addressesOf(servers)])]
-      const answers = await Promise.all(places.map((a) => readServer(a, (url, body) => ask(url, key.trim(), body)).catch(() => null)))
+      const answers = await Promise.all(places.map((a) => readServer(a, (url, body) => askPc(url, key.trim(), body)).catch(() => null)))
       const good = answers.filter((x): x is LocalServer => x !== null)
       setFound(good)
       if (good.length === 0) setHelp(true)
@@ -116,7 +106,7 @@ export default function LocalModelsScreen() {
     if (!clean) return Alert.alert("That's not an address", "It looks like 192.168.1.20 or 192.168.1.20:11434.")
     setBusy("connect")
     try {
-      await save(await readServer(clean, (url, body) => ask(url, key.trim(), body)))
+      await save(await readServer(clean, (url, body) => askPc(url, key.trim(), body)))
     } catch (err) {
       const unreachable = /network request failed|abort|timed? ?out/i.test(messageOf(err))
       if (unreachable) setHelp(true)
@@ -146,9 +136,22 @@ export default function LocalModelsScreen() {
 
       {memory?.state === "checking" ? <Notice kind="info">Checking how much your PC lets the AI remember. This can take a minute…</Notice> : null}
       {memory?.state === "done" && memory.context < LEAST_CONTEXT ? (
-        <Notice kind="error">{`Ollama lets the AI remember only ${memory.context.toLocaleString()} tokens. That's too little: it forgets that it works on your phone, and stops using tools. On the PC, open Ollama's settings and set the context length to 32k or more.`}</Notice>
+        <Notice kind="error">{`Your PC lets the AI remember only ${memory.context.toLocaleString()} tokens. OpenCode's instructions alone need about 7,000, so the PC throws half of them away. The AI then can't use tools and doesn't know it's on your phone. On the PC, open the settings of Ollama or LM Studio and set the context length to 32k.`}</Notice>
       ) : memory?.state === "done" ? (
         <Notice kind="info">{`Your PC is set up well. The AI can remember ${memory.context.toLocaleString()} tokens.`}</Notice>
+      ) : null}
+
+      {models.length > 0 ? (
+        <Section title="Which models can use tools" footer="Without tools a model can only talk. It can't make or change files, or use your phone. Models that can: qwen3, gpt-oss, llama3.1 and others marked “tools” on ollama.com. Small ones often get it wrong, so take the largest that fits your PC.">
+          {models.map((m) => (
+            <Row
+              key={m.id}
+              icon={m.tools === null ? "help-circle-outline" : m.tools ? "checkmark-circle-outline" : "close-circle-outline"}
+              title={m.id}
+              subtitle={m.tools === null ? "Your PC doesn't say" : m.tools ? "Can use tools" : "Chat only, can't use tools"}
+            />
+          ))}
+        </Section>
       ) : null}
 
       <Button kind="primary" icon="search-outline" title={busy === "search" ? "Searching…" : "Find my PC"} busy={busy === "search"} disabled={busy !== null} onPress={() => void search()} testID="local-search" />

@@ -1,5 +1,5 @@
 v0.5.6
 
 - Use models on your own PC with Ollama or LM Studio: AI providers > Models on your PC. It finds the PC on your Wi-Fi and adds its models
-- It warns when the PC gives the AI too little memory, which made it forget it works on your phone
+- Shows which models can use tools, and warns when the PC gives the AI too little memory to use them
 - Tells you when a new version is out, with the download one tap away

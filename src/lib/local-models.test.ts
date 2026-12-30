@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { addressesOf, cleanAddress, loadedContext, providerConfig, providerID, readServer } from "./local-models.ts"
+import { addressesOf, cleanAddress, loadedContext, providerConfig, providerID, readServer, runningContext } from "./local-models.ts"
 
 test("addresses are understood the way people type them", () => {
   for (const typed of ["192.168.1.20", "192.168.1.20:11434", " http://192.168.1.20:11434/ ", "http://192.168.1.20:11434/v1"]) assert.equal(cleanAddress(typed), "http://192.168.1.20:11434", typed)
@@ -35,6 +35,23 @@ test("LM Studio is read through OpenAI's API", async () => {
   assert.deepEqual(server.models.map((m) => [m.id, m.sees]), [["qwen2.5-vl-7b", true]])
   assert.equal(providerID(server), "pc-lmstudio")
   await assert.rejects(readServer("http://pc:80", async () => ({ hi: 1 })), /isn't Ollama/)
+})
+
+test("LM Studio's own list says which models can use tools", async () => {
+  const data = [
+    { id: "a", type: "llm", capabilities: ["tool_use"], max_context_length: 131072, loaded_context_length: 4096 },
+    { id: "b", type: "vlm", capabilities: [], max_context_length: 131072 },
+    { id: "c", type: "llm" },
+    { id: "e", type: "embeddings" },
+  ]
+  const get = async (url: string) => {
+    if (url.endsWith("/api/v0/models")) return { data }
+    throw new Error("404")
+  }
+  const server = await readServer("http://pc:1234", get)
+  assert.deepEqual(server.models.map((m) => [m.id, m.tools, m.sees]), [["a", true, false], ["b", false, true], ["c", null, false]])
+  assert.equal(await runningContext("http://pc:1234", "a", get), 4096)
+  assert.equal(await runningContext("http://pc:1234", "b", get), null)
 })
 
 test("saved servers are places to look, and the real context is read", async () => {

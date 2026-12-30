@@ -424,7 +424,9 @@
     },
     "modelPicker": {
       "title": "モデルを選択",
-      "searchPlaceholder": "モデルを検索..."
+      "searchPlaceholder": "モデルを検索...",
+      "chatOnly": "チャットのみ、ツールは使えません",
+      "canUseTools": "ツールを使えます"
     },
     "variantPicker": {
       "title": "推論の強度",
@@ -618,7 +620,9 @@
     "compactTitle": "要約して圧縮",
     "compactDescription": "会話を要約してコンテキストを空ける",
     "commandFailed": "コマンドを実行できませんでした",
-    "fast": "高速モード"
+    "fast": "高速モード",
+    "noTools": "このモデルは会話だけできます。ツールを使えないため、ファイルの変更やスマホの操作はできません。別のモデルを選んでください。",
+    "lowMemory": "PC の設定では、このモデルは {{tokens}} トークンしか記憶できず、指示やツールが失われます。PC の Ollama または LM Studio でコンテキスト長を 32k にしてください。"
   },
   "workspace": {
     "title": "ワークスペース",

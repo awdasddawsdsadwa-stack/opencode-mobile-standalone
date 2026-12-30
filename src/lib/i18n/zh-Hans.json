@@ -424,7 +424,9 @@
     },
     "modelPicker": {
       "title": "选择模型",
-      "searchPlaceholder": "搜索模型..."
+      "searchPlaceholder": "搜索模型...",
+      "chatOnly": "仅聊天，无法使用工具",
+      "canUseTools": "可以使用工具"
     },
     "variantPicker": {
       "title": "推理强度",
@@ -618,7 +620,9 @@
     "compactTitle": "压缩",
     "compactDescription": "总结对话以释放上下文",
     "commandFailed": "命令未能执行",
-    "fast": "快速模式"
+    "fast": "快速模式",
+    "noTools": "此模型只能聊天，无法使用工具，因此不能修改文件或操作手机。请选择其他模型。",
+    "lowMemory": "电脑只让此模型记住 {{tokens}} 个 token，它会丢失指令和工具。请在电脑的 Ollama 或 LM Studio 中将上下文长度设为 32k。"
   },
   "workspace": {
     "title": "工作区",

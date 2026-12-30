@@ -2,7 +2,8 @@
 
 export interface LocalModel {
   id: string
-  tools: boolean
+  /** Null when the server doesn't say. */
+  tools: boolean | null
   sees: boolean
   context: number
 }
@@ -48,13 +49,31 @@ export async function readServer(address: string, get: Get): Promise<LocalServer
     const models = await Promise.all(names.map((id) => describe(address, id, get)))
     return { kind: "ollama", address, models: models.filter((m): m is LocalModel => m !== null) }
   }
+  // LM Studio's own list says more than OpenAI's.
+  const own = (await get(`${address}/api/v0/models`).catch(() => null)) as { data?: StudioModel[] } | null
+  if (Array.isArray(own?.data) && own.data.some((m) => m.type)) {
+    const models = own.data.flatMap((m) =>
+      m.id && m.type !== "embeddings"
+        ? [{ id: m.id, tools: m.capabilities ? m.capabilities.includes("tool_use") : null, sees: m.type === "vlm", context: Math.min(m.loaded_context_length ?? m.max_context_length ?? CONTEXT, CONTEXT) }]
+        : [],
+    )
+    return { kind: "other", address, models }
+  }
   const list = (await get(`${address}/v1/models`)) as { data?: Array<{ id?: string }> } | null
   if (!Array.isArray(list?.data)) throw new Error("Something answers there, but it isn't Ollama or LM Studio.")
   return {
     kind: "other",
     address,
-    models: list.data.flatMap((m) => (m.id && !/embed/i.test(m.id) ? [{ id: m.id, tools: true, sees: /vl\b|vision|llava/i.test(m.id), context: CONTEXT }] : [])),
+    models: list.data.flatMap((m) => (m.id && !/embed/i.test(m.id) ? [{ id: m.id, tools: null, sees: /vl\b|vision|llava/i.test(m.id), context: CONTEXT }] : [])),
   }
+}
+
+interface StudioModel {
+  id?: string
+  type?: string
+  capabilities?: string[]
+  max_context_length?: number
+  loaded_context_length?: number
 }
 
 async function describe(address: string, id: string, get: Get): Promise<LocalModel | null> {
@@ -63,7 +82,7 @@ async function describe(address: string, id: string, get: Get): Promise<LocalMod
   // Embedding models can't chat. An older Ollama doesn't say what a model can do.
   if (can && !can.includes("completion")) return null
   const most = Object.entries(info?.model_info ?? {}).find(([key]) => key.endsWith(".context_length"))?.[1]
-  return { id, tools: can ? can.includes("tools") : true, sees: can?.includes("vision") ?? false, context: typeof most === "number" ? Math.min(most, CONTEXT) : CONTEXT }
+  return { id, tools: can ? can.includes("tools") : null, sees: can?.includes("vision") ?? false, context: typeof most === "number" ? Math.min(most, CONTEXT) : CONTEXT }
 }
 
 /** OpenCode's own instructions and tools take about 7,000 tokens before the user has said a word. */
@@ -73,8 +92,22 @@ export const LEAST_CONTEXT = 16384
 export async function loadedContext(address: string, id: string, get: Get): Promise<number | null> {
   // Without a prompt this only loads the model.
   await get(`${address}/api/generate`, { model: id, stream: false })
-  const running = (await get(`${address}/api/ps`)) as { models?: Array<{ name?: string; model?: string; context_length?: number }> } | null
-  return running?.models?.find((m) => m.model === id || m.name === id)?.context_length ?? null
+  return runningContext(address, id, get)
+}
+
+/** The same for a model that is loaded already. Null when it isn't, or can't say. */
+export async function runningContext(address: string, id: string, get: Get): Promise<number | null> {
+  if (!address.endsWith(`:${LM_STUDIO_PORT}`)) {
+    const ollama = await contextInOllama(address, id, get)
+    if (ollama !== null) return ollama
+  }
+  const studio = (await get(`${address}/api/v0/models`).catch(() => null)) as { data?: StudioModel[] } | null
+  return (Array.isArray(studio?.data) ? studio.data : []).find((m) => m.id === id)?.loaded_context_length ?? null
+}
+
+async function contextInOllama(address: string, id: string, get: Get): Promise<number | null> {
+  const running = (await get(`${address}/api/ps`).catch(() => null)) as { models?: Array<{ name?: string; model?: string; context_length?: number }> } | null
+  return (Array.isArray(running?.models) ? running.models : []).find((m) => m.model === id || m.name === id)?.context_length ?? null
 }
 
 /** Where models could be on the computers whose OpenCode the user already connected to, such as over Tailscale. */
@@ -100,7 +133,7 @@ export function providerConfig(server: LocalServer, key: string) {
         m.id,
         {
           name: m.id.replace(/:latest$/, ""),
-          tool_call: m.tools,
+          tool_call: m.tools ?? true,
           attachment: m.sees,
           modalities: { input: m.sees ? ["text", "image"] : ["text"], output: ["text"] },
           limit: { context: m.context, output: Math.min(8192, Math.floor(m.context / 2)) },

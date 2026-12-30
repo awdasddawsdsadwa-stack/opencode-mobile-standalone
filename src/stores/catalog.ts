@@ -9,6 +9,8 @@ export interface ProviderModel {
   name: string
   reasoning: boolean
   attachment: boolean
+  /** False for one that can only chat. */
+  tool_call?: boolean
   limit?: { context: number; output: number }
   variants?: Record<string, { reasoningEffort?: string }>
 }
@@ -107,6 +109,7 @@ export const useCatalog = create<CatalogState>((set, get) => ({
                 name: m.name || m.id,
                 reasoning: m.reasoning ?? false,
                 attachment: m.attachment ?? false,
+                tool_call: m.tool_call,
                 limit: m.limit,
                 variants: m.variants,
               })),

@@ -8,6 +8,7 @@ import * as ImagePicker from "expo-image-picker"
 import type BottomSheet from "@gorhom/bottom-sheet"
 import type { Theme } from "../../lib/theme"
 import StandaloneRuntime from "../../../modules/standalone-runtime"
+import { ModelWarning } from "./ModelWarning"
 import { fastTwin } from "../../lib/fast-mode"
 import { useSpeech } from "../../lib/speech"
 import { useCatalog } from "../../stores/catalog"
@@ -220,6 +221,7 @@ export function Composer({
 
   return (
     <View>
+      <ModelWarning />
       {slashQuery !== null ? (
         <SlashPopover
           query={slashQuery}

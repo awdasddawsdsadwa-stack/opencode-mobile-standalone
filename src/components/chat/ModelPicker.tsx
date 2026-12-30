@@ -13,12 +13,13 @@ interface ModelItem {
   providerName: string
   modelID: string
   modelName: string
+  note?: string
 }
 
 interface Provider {
   id: string
   name: string
-  models: Array<{ id: string; name: string }>
+  models: Array<{ id: string; name: string; tool_call?: boolean }>
 }
 
 interface Props {
@@ -52,6 +53,8 @@ export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) 
             providerName: p.name || p.id,
             modelID: m.id,
             modelName: m.name || m.id,
+            // Most models can, so only the user's own say so.
+            note: m.tool_call === false ? t("chat.modelPicker.chatOnly") : p.id === "pc-ollama" ? t("chat.modelPicker.canUseTools") : undefined,
           }))
         // Sort selected model to top within its group
         if (selected) {
@@ -73,7 +76,7 @@ export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) 
       })
     }
     return result
-  }, [providers, search, selected])
+  }, [providers, search, selected, t])
 
   const { sheetKey, close } = useSheetClose(sheetRef)
   const handleSelect = useCallback(
@@ -140,6 +143,7 @@ export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) 
                 <Text style={[s.rowName]} numberOfLines={1}>
                   {item.modelName || item.modelID}
                 </Text>
+                {item.note ? <Text style={s.rowProvider}>{item.note}</Text> : null}
               </View>
               {active && <Ionicons name="checkmark-circle" size={20} color={theme.interactive} />}
             </TouchableOpacity>
