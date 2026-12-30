@@ -69,7 +69,7 @@ class PhoneToolsTest {
   private val screen = FakeScreen()
   private val state = ControlState().apply { configure(JSONObject().put("mode", "always").put("model", "a/one")) }
   private var shown = 0
-  private var requests = 0
+  @Volatile private var requests = 0
   private val tools = PhoneTools(screen, state, "me", { shown++; state.barSeen(Box(200, 40, 500, 100)) }, { requests++ })
 
   private fun raw(name: String, args: String = "{}") = tools.call(name, JSONObject(args))
@@ -97,6 +97,13 @@ class PhoneToolsTest {
     fun ink(x: Int, y: Int) = (pixels[(y * 12 + 6) * (width + 1) + 1 + x * 12 + 6].toInt() and 0xff) < 128
     val known = (0..9).associateBy { d -> VisionTest.dots(d.toString()).drop(3).take(7).joinToString("") { row -> row.drop(3).take(5).joinToString("") { if (it) "1" else "0" } } }
     return (0 until (width / 12 - 6 + 2) / 7).joinToString("") { i -> known.getValue((0 until 7).joinToString("") { y -> (0 until 5).joinToString("") { x -> if (ink(3 + i * 7 + x, 3 + y)) "1" else "0" } }).toString() }
+  }
+
+  /** The request is shown by a thread of its own, which may come a moment after the question. */
+  private fun assertRequests(count: Int) {
+    val deadline = System.currentTimeMillis() + 5_000
+    while (requests < count && System.currentTimeMillis() < deadline) Thread.sleep(5)
+    assertEquals(count, requests)
   }
 
   /** The question being asked, however long a busy machine takes to get there. */
@@ -455,11 +462,11 @@ class PhoneToolsTest {
     ask("once") { call("key", """{"name":"home"}""") }
     assertEquals(listOf("key home"), screen.log)
     call("key", """{"name":"back"}""")
-    assertEquals("not asked twice in one task", 1, requests)
+    assertRequests(1)
     state.finish()
     screen.log.clear()
     ask("no") { assertTrue(call("setup").contains("said no")) }
-    assertEquals(2, requests)
+    assertRequests(2)
     assertEquals(emptyList<String>(), screen.log)
   }
 
@@ -469,10 +476,10 @@ class PhoneToolsTest {
     ask("always") { call("key", """{"name":"home"}""") }
     state.finish()
     call("key", """{"name":"back"}""")
-    assertEquals(1, requests)
+    assertRequests(1)
     state.configure(JSONObject().put("mode", "off"))
     assertTrue(call("setup").contains("turn on Settings"))
-    assertEquals(1, requests)
+    assertRequests(1)
   }
 
   @Test fun stopAnswersTheRequestToo() {
