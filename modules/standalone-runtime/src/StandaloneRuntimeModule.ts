@@ -203,6 +203,11 @@ interface StandaloneRuntimeNative {
   pullFileAdb(remotePath: string, localPath: string): Promise<boolean>
   getMcpsAndSkills(): Promise<McpsAndSkillsResult>
   saveMcpConfig(name: string, type: "remote" | "local", target: string, enabled: boolean, headers: Record<string, string> | null): Promise<boolean>
+  /** One of the user's own computers. JSON of the engine's provider settings, or null to remove it. */
+  saveProviderConfig(id: string, json: string | null): Promise<boolean>
+  getLocalProviders(): Promise<Array<{ id: string; address: string; models: number }>>
+  /** Addresses on the user's own network where one of the ports is open. */
+  findOnNetwork(ports: number[]): Promise<string[]>
   deleteMcpConfig(name: string): Promise<boolean>
   saveSkill(name: string, content: string): Promise<boolean>
   deleteSkill(name: string): Promise<boolean>

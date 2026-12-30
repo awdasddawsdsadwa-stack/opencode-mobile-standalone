@@ -1,0 +1,206 @@
+import { useCallback, useState } from "react"
+import { Alert, ScrollView, StyleSheet, Text } from "react-native"
+import { useFocusEffect } from "expo-router"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
+import StandaloneRuntime from "../modules/standalone-runtime"
+import { Button, Field, Notice, Row, Section } from "../src/components/ui"
+import { addressesOf, cleanAddress, LEAST_CONTEXT, loadedContext, LM_STUDIO_PORT, OLLAMA_PORT, providerConfig, providerID, providerName, readServer, type LocalServer } from "../src/lib/local-models"
+import { useCatalog } from "../src/stores/catalog"
+import { BUILT_IN_ID, useConnections } from "../src/stores/connections"
+import { useStandalone } from "../src/stores/standalone"
+import { useTheme } from "../src/stores/theme"
+
+interface Saved {
+  id: string
+  address: string
+  models: number
+}
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+async function ask(url: string, key: string, body?: unknown, timeoutMs = 8000): Promise<unknown> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      method: body ? "POST" : "GET",
+      headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    if (res.status === 401 || res.status === 403) throw new Error("It wants an API key. Fill it in and try again.")
+    if (!res.ok) throw new Error(`It answered with an error (${res.status}).`)
+    return await res.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Use models that run on the user's own computer. */
+export default function LocalModelsScreen() {
+  const theme = useTheme()
+  const insets = useSafeAreaInsets()
+  const connection = useConnections((c) => c.activeConnection)
+  const servers = useConnections((c) => c.connections)
+  const onPhone = !connection || connection.id === BUILT_IN_ID
+  const [memory, setMemory] = useState<{ state: "checking" } | { state: "done"; context: number } | null>(null)
+  const [address, setAddress] = useState("")
+  const [key, setKey] = useState("")
+  const [busy, setBusy] = useState<"search" | "connect" | null>(null)
+  const [found, setFound] = useState<LocalServer[] | null>(null)
+  const [saved, setSaved] = useState<Saved[]>([])
+  const [help, setHelp] = useState(false)
+
+  const load = useCallback(async () => {
+    setSaved((await StandaloneRuntime?.getLocalProviders().catch(() => [])) ?? [])
+  }, [])
+
+  useFocusEffect(
+    useCallback(() => {
+      void load()
+    }, [load]),
+  )
+
+  const refreshModels = () => {
+    if (!onPhone) return
+    // The engine needs a moment to notice its new settings.
+    for (const ms of [1500, 5000]) setTimeout(() => void useCatalog.getState().load(connection?.directory), ms)
+  }
+
+  /** Too little memory makes a model forget its instructions, such as that it works on a phone. */
+  const checkMemory = async (server: LocalServer) => {
+    if (server.kind !== "ollama") return setMemory(null)
+    setMemory({ state: "checking" })
+    // Loading a model from disk can take a while.
+    const context = await loadedContext(server.address, server.models[0].id, (url, body) => ask(url, key.trim(), body, 180_000)).catch(() => null)
+    setMemory(context === null ? null : { state: "done", context })
+  }
+
+  const save = async (server: LocalServer) => {
+    if (server.models.length === 0) return Alert.alert("No models yet", "Your PC answered, but it has no chat models. On the PC, run for example: ollama pull qwen3:8b")
+    const id = providerID(server)
+    await StandaloneRuntime?.saveProviderConfig(id, JSON.stringify(providerConfig(server, key)))
+    setFound(null)
+    await load()
+    refreshModels()
+    void checkMemory(server)
+    const without = server.models.filter((m) => !m.tools).map((m) => m.id)
+    Alert.alert(
+      "Connected",
+      `${server.models.length === 1 ? "1 model is" : `${server.models.length} models are`} in the model list now, under “${providerName(id)}”.` +
+        (without.length ? `\n\nThese can chat, but can't change files or use tools: ${without.join(", ")}.` : "") +
+        (onPhone ? "" : `\n\nYou're connected to ${connection?.name ?? "another computer"} now, so the AI works there. To let it work on this phone, switch to this phone.`),
+      onPhone ? undefined : [{ text: "Not now", style: "cancel" }, { text: "Use this phone", onPress: () => void useStandalone.getState().ensureBuiltInServerRunning({ activate: true }) }],
+    )
+  }
+
+  const search = async () => {
+    setBusy("search")
+    setFound(null)
+    try {
+      const nearby = (await StandaloneRuntime?.findOnNetwork([OLLAMA_PORT, LM_STUDIO_PORT])) ?? []
+      const places = [...new Set([...nearby, ...addressesOf(servers)])]
+      const answers = await Promise.all(places.map((a) => readServer(a, (url, body) => ask(url, key.trim(), body)).catch(() => null)))
+      const good = answers.filter((x): x is LocalServer => x !== null)
+      setFound(good)
+      if (good.length === 0) setHelp(true)
+    } catch (err) {
+      Alert.alert("Couldn't search", messageOf(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const connect = async () => {
+    const clean = cleanAddress(address)
+    if (!clean) return Alert.alert("That's not an address", "It looks like 192.168.1.20 or 192.168.1.20:11434.")
+    setBusy("connect")
+    try {
+      await save(await readServer(clean, (url, body) => ask(url, key.trim(), body)))
+    } catch (err) {
+      const unreachable = /network request failed|abort|timed? ?out/i.test(messageOf(err))
+      if (unreachable) setHelp(true)
+      Alert.alert("Couldn't connect", unreachable ? `Nothing answers at ${clean}. Check that the PC is on, on the same Wi-Fi, and set up as described on this page.` : messageOf(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const remove = (item: Saved) =>
+    Alert.alert(`Remove ${providerName(item.id)}?`, "The models stay on your PC.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => void StandaloneRuntime?.saveProviderConfig(item.id, null).then(load).then(refreshModels) },
+    ])
+
+  return (
+    <ScrollView style={{ backgroundColor: theme.background }} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]} keyboardShouldPersistTaps="handled">
+      <Text style={[styles.text, { color: theme.textBase }]}>Use AI models that run on your own computer with Ollama or LM Studio. It costs nothing per message, and your chats stay between your phone and your PC. The AI thinks on the PC, but works on this phone.</Text>
+
+      {saved.length > 0 ? (
+        <Section title="Connected">
+          {saved.map((item) => (
+            <Row key={item.id} icon="desktop-outline" title={providerName(item.id)} subtitle={`${item.address} · ${item.models} ${item.models === 1 ? "model" : "models"}. Tap to remove`} onPress={() => remove(item)} />
+          ))}
+        </Section>
+      ) : null}
+
+      {memory?.state === "checking" ? <Notice kind="info">Checking how much your PC lets the AI remember. This can take a minute…</Notice> : null}
+      {memory?.state === "done" && memory.context < LEAST_CONTEXT ? (
+        <Notice kind="error">{`Ollama lets the AI remember only ${memory.context.toLocaleString()} tokens. That's too little: it forgets that it works on your phone, and stops using tools. On the PC, open Ollama's settings and set the context length to 32k or more.`}</Notice>
+      ) : memory?.state === "done" ? (
+        <Notice kind="info">{`Your PC is set up well. The AI can remember ${memory.context.toLocaleString()} tokens.`}</Notice>
+      ) : null}
+
+      <Button kind="primary" icon="search-outline" title={busy === "search" ? "Searching…" : "Find my PC"} busy={busy === "search"} disabled={busy !== null} onPress={() => void search()} testID="local-search" />
+      {found?.length ? (
+        <Section title="Found">
+          {found.map((server) => (
+            <Row
+              key={server.address}
+              icon="desktop-outline"
+              title={providerName(providerID(server)).replace(" on my PC", "")}
+              subtitle={`${server.address.replace(/^https?:\/\//, "")} · ${server.models.length} ${server.models.length === 1 ? "model" : "models"}`}
+              chevron
+              onPress={() => void save(server).catch((err) => Alert.alert("Couldn't save", messageOf(err)))}
+              testID="local-found"
+            />
+          ))}
+        </Section>
+      ) : found ? (
+        <Notice kind="info">No PC found. Follow the steps below, or type its address.</Notice>
+      ) : null}
+
+      <Field label="Or type its address" value={address} onChangeText={setAddress} placeholder="192.168.1.20" keyboardType="url" testID="local-address" />
+      <Field label="API key, only if you set one" value={key} onChangeText={setKey} secureTextEntry autoComplete="off" importantForAutofill="no" />
+      <Button title="Connect" busy={busy === "connect"} disabled={busy !== null || !address.trim()} onPress={() => void connect()} testID="local-connect" />
+
+      <Row icon="help-circle-outline" title="How to set up the PC" chevron={!help} onPress={() => setHelp((v) => !v)} />
+      {help ? (
+        <Section title="Ollama" footer="Anyone on the same Wi-Fi can use it then, so only do this at home. Never open this port to the internet.">
+          {[
+            "Install Ollama from ollama.com, then get a model that can use tools, for example: ollama pull qwen3:8b",
+            "Open Ollama's settings and turn on “Expose Ollama to the network”. Without that switch, set OLLAMA_HOST to 0.0.0.0 and restart Ollama.",
+            "In the same settings, set the context length to at least 32k. With less, the AI forgets its instructions and stops using tools.",
+            "If Windows asks about the firewall, allow private networks.",
+            "Put your phone on the same Wi-Fi as the PC and tap “Find my PC”. Over Tailscale, type the PC's 100.… address instead.",
+          ].map((step, i) => (
+            <Text key={step} style={[styles.step, { color: theme.textBase }]} selectable>
+              {i + 1}. {step}
+            </Text>
+          ))}
+        </Section>
+      ) : null}
+      {help ? (
+        <Section title="LM Studio">
+          <Text style={[styles.step, { color: theme.textBase }]}>Load a model, open the Developer tab, start the server, and turn on “Serve on local network”. Set the context length to at least 32k when you load the model.</Text>
+        </Section>
+      ) : null}
+    </ScrollView>
+  )
+}
+
+const styles = StyleSheet.create({
+  content: { padding: 16, gap: 16 },
+  text: { fontSize: 14, lineHeight: 20 },
+  step: { fontSize: 14, lineHeight: 20, paddingHorizontal: 16, paddingVertical: 8 },
+})

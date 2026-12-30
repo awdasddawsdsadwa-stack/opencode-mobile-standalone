@@ -1,3 +1,4 @@
+import { apkOf } from "./update-check-policy.ts"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
@@ -368,4 +369,11 @@ test("resolveUpdate: sideload and unknown installs still go to GitHub (#276)", a
     })
     assert.deepEqual(update, { version: "0.4.14", url: githubUrl })
   }
+})
+
+test("the APK is offered directly, and only from the app's own releases", () => {
+  const url = "https://github.com/me/app/releases/download/v1/x-arm64.apk"
+  assert.equal(apkOf([{ name: "apk.sha256", browser_download_url: "x" }, { name: "x-arm64.apk", browser_download_url: url }], "me/app"), url)
+  assert.equal(apkOf([{ name: "x-arm64.apk", browser_download_url: "https://evil.example/x-arm64.apk" }], "me/app"), null)
+  assert.equal(apkOf(undefined, "me/app"), null)
 })

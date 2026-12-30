@@ -549,7 +549,8 @@
     "body": "バージョン{{version}}が公開されました。現在のバージョンは{{current}}です。",
     "action": "入手する",
     "dismiss": "あとで",
-    "upToDate": "最新です"
+    "upToDate": "最新です",
+    "none": "新しいバージョンはありません"
   },
   "app": {
     "menu": "メニューを開く",
@@ -564,7 +565,8 @@
     "engine": "端末内エンジン",
     "thisPhone": "この端末",
     "phoneControl": "スマホの操作",
-    "talk": "アシスタントに話す"
+    "talk": "アシスタントに話す",
+    "localModels": "PC のモデル"
   },
   "sidebar": {
     "search": "チャットを検索",
@@ -674,7 +676,8 @@
         "title": "コードでサインイン",
         "hint": "他の方法でアプリに戻れない場合"
       }
-    }
+    },
+    "localHint": "Ollama、LM Studio"
   },
   "background": {
     "title": "バックグラウンドで動作を続ける",

@@ -148,7 +148,9 @@ object AgentEnvironment {
   fun instructions(p: Paths): String = """
 # You are running on the user's Android phone
 
-opencode runs natively here, as an unprivileged app. This is not a desktop Linux box.
+opencode runs natively here, as an unprivileged app. This is not a desktop Linux box, even where the environment says `Platform: linux`.
+
+It makes no difference where you, the model, are hosted. You may be running on the user's PC (Ollama, LM Studio) or in a data centre, but every tool, command, file and path is on this phone. You have no access to that PC: don't use Windows or macOS paths or commands, and don't say you are on a computer. "My device", "here" and "this" mean the phone.
 
 ## Two places to run commands
 1. **App sandbox**: your normal `bash`/read/edit tools. Full access to the workspace, `${p.workspace}`, and to `~` (`${p.home}`). Use this for project work.
@@ -308,6 +310,24 @@ alias ll='ls -la'
     }
     if (started) out.add(cur.toString())
     return out
+  }
+
+  /** Add, replace or (with null) remove one provider, leaving everything else as it is. */
+  fun upsertProvider(configText: String?, id: String, provider: JSONObject?): String {
+    val root = if (configText.isNullOrBlank()) JSONObject() else JSONObject(configText)
+    val all = root.optJSONObject("provider") ?: JSONObject()
+    if (provider == null) all.remove(id) else all.put(id, provider)
+    if (all.length() == 0) root.remove("provider") else root.put("provider", all)
+    return root.toString(2)
+  }
+
+  /** The computers the user connected, which this app names pc-something. */
+  fun localProviders(configText: String?): List<Map<String, Any?>> {
+    val all = runCatching { JSONObject(configText ?: "{}") }.getOrNull()?.optJSONObject("provider") ?: return emptyList()
+    return all.keys().asSequence().filter { it.startsWith("pc-") }.mapNotNull { id ->
+      val p = all.optJSONObject(id) ?: return@mapNotNull null
+      mapOf("id" to id, "address" to p.optJSONObject("options")?.optString("baseURL").orEmpty().removeSuffix("/v1"), "models" to (p.optJSONObject("models")?.length() ?: 0))
+    }.toList()
   }
 
   /** Servers other apps on this phone provide. They come and go with those apps. */

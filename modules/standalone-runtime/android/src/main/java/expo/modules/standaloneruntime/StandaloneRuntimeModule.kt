@@ -447,6 +447,22 @@ class StandaloneRuntimeModule : Module() {
       true
     }
 
+    AsyncFunction("saveProviderConfig") { id: String, json: String? ->
+      require(Regex("pc-[a-z]+").matches(id)) { "Unknown provider $id" }
+      val file = File(OpenCodeServerService.configDir(ctx()), "opencode.json")
+      AgentEnvironment.writeAtomic(file, AgentEnvironment.upsertProvider(if (file.isFile) file.readText() else null, id, json?.let { JSONObject(it) }))
+      true
+    }
+
+    AsyncFunction("getLocalProviders") {
+      val file = File(OpenCodeServerService.configDir(ctx()), "opencode.json")
+      AgentEnvironment.localProviders(if (file.isFile) file.readText() else null)
+    }
+
+    AsyncFunction("findOnNetwork") Coroutine { ports: List<Int> ->
+      withContext(Dispatchers.IO) { LanScan.find(ports) }
+    }
+
     AsyncFunction("deleteMcpConfig") { name: String ->
       val file = File(OpenCodeServerService.configDir(ctx()), "opencode.json")
       if (file.isFile) {

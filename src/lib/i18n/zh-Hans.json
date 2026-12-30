@@ -549,7 +549,8 @@
     "body": "版本 {{version}} 已发布，你当前使用的是 {{current}}。",
     "action": "去获取",
     "dismiss": "暂不",
-    "upToDate": "已是最新"
+    "upToDate": "已是最新",
+    "none": "没有找到新版本"
   },
   "app": {
     "menu": "打开菜单",
@@ -564,7 +565,8 @@
     "engine": "本机引擎",
     "thisPhone": "本机",
     "phoneControl": "手机控制",
-    "talk": "与助手对话"
+    "talk": "与助手对话",
+    "localModels": "电脑上的模型"
   },
   "sidebar": {
     "search": "搜索对话",
@@ -674,7 +676,8 @@
         "title": "使用代码登录",
         "hint": "其他方式无法返回应用时使用"
       }
-    }
+    },
+    "localHint": "Ollama、LM Studio"
   },
   "background": {
     "title": "在后台继续运行",

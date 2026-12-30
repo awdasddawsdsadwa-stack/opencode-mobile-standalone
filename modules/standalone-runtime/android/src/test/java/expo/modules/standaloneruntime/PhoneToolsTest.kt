@@ -760,4 +760,23 @@ class PhoneToolsTest {
     assertEquals("edit: a.lua", AssistantClient.readRequest(JSONObject("""{"id":"1","permission":"edit","patterns":["a.lua"]}""")).what)
     assertEquals("Run a script?", AssistantClient.readRequest(JSONObject("""{"id":"1","action":"mcp","resources":[],"message":"Run a script?"}""")).what)
   }
+
+  @Test fun aPcIsAddedAndRemovedWithoutTouchingOtherSettings() {
+    val before = """{"model":"a/b","provider":{"mine":{"name":"Mine"}}}"""
+    val pc = JSONObject("""{"options":{"baseURL":"http://192.168.1.20:11434/v1"},"models":{"q":{},"r":{}}}""")
+    val with = AgentEnvironment.upsertProvider(before, "pc-ollama", pc)
+    assertEquals(listOf(mapOf("id" to "pc-ollama", "address" to "http://192.168.1.20:11434", "models" to 2)), AgentEnvironment.localProviders(with))
+    val after = JSONObject(AgentEnvironment.upsertProvider(with, "pc-ollama", null))
+    assertEquals("a/b", after.getString("model"))
+    assertEquals(listOf("mine"), after.getJSONObject("provider").keys().asSequence().toList())
+  }
+
+  @Test fun theSearchFindsOpenPortsOnTheSameNetworkOnly() {
+    assertEquals(253, LanScan.hosts("192.168.1.7").size)
+    assertTrue("192.168.1.7" !in LanScan.hosts("192.168.1.7"))
+    val socket = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+    assertEquals(listOf("http://127.0.0.1:${socket.localPort}"), LanScan.find(listOf(socket.localPort), listOf("127.0.0.9"), 500))
+    socket.close()
+    assertEquals(emptyList<String>(), LanScan.find(listOf(1), emptyList()))
+  }
 }

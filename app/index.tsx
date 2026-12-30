@@ -14,6 +14,7 @@ import StandaloneRuntime from "../modules/standalone-runtime"
 import { useAssistant } from "../src/stores/assistant"
 import { useAuth } from "../src/stores/auth"
 import { modelToSend, useCatalog } from "../src/stores/catalog"
+import { UpdateBanner } from "../src/components/UpdateBanner"
 import { BUILT_IN_ID, useConnections } from "../src/stores/connections"
 import { useEvents } from "../src/stores/events"
 import { useSessions } from "../src/stores/sessions"
@@ -128,6 +129,7 @@ export default function HomeScreen() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         keyboardVerticalOffset={keyboardVerticalOffset(Platform.OS)}
       >
+        <UpdateBanner />
         <ScrollView style={s.fill} contentContainerStyle={s.center} keyboardShouldPersistTaps="handled">
           <Text style={s.greeting} accessibilityRole="header">
             {t("home.greeting")}

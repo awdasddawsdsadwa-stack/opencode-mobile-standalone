@@ -262,6 +262,7 @@ function RootLayout() {
               <Stack.Screen name="settings" options={{ title: t("app.settings") }} />
               <Stack.Screen name="connections" options={{ title: t("app.servers") }} />
               <Stack.Screen name="providers" options={{ title: t("app.providers") }} />
+              <Stack.Screen name="local-models" options={{ title: t("app.localModels") }} />
               <Stack.Screen name="phone-access" options={{ title: t("app.phoneAccess") }} />
               <Stack.Screen name="phone-control" options={{ title: t("app.phoneControl") }} />
               <Stack.Screen name="extensions" options={{ title: t("app.extensions") }} />

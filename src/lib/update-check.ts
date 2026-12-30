@@ -31,9 +31,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage"
 import appJson from "../../app.json"
 import StandaloneRuntime from "../../modules/standalone-runtime"
 import {
+  apkOf,
   DISMISSED_KEY,
   resolveUpdate,
   type AvailableUpdate,
+  type ReleaseAsset,
   type UpdateStorage,
 } from "./update-check-policy"
 
@@ -42,8 +44,11 @@ export type { AvailableUpdate }
 /** Same source Sentry uses for `release`, so the two always agree. */
 export const CURRENT_VERSION = (appJson as { expo?: { version?: string } }).expo?.version ?? "unknown"
 
-const RELEASES_API = "https://api.github.com/repos/dzianisv/opencode-mobile/releases/latest"
-const RELEASES_PAGE = "https://github.com/dzianisv/opencode-mobile/releases/latest"
+// The upstream app has the same package name but no engine in it, so this app
+// must never be sent there.
+const RELEASES_REPO = StandaloneRuntime ? "awdasddawsdsadwa-stack/opencode-mobile-standalone" : "dzianisv/opencode-mobile"
+const RELEASES_API = `https://api.github.com/repos/${RELEASES_REPO}/releases/latest`
+const RELEASES_PAGE = `https://github.com/${RELEASES_REPO}/releases/latest`
 const TIMEOUT_MS = 8000
 
 const storage: UpdateStorage = {
@@ -60,11 +65,12 @@ async function fetchLatestRelease(): Promise<AvailableUpdate | null> {
       signal: controller.signal,
     })
     if (!response.ok) return null
-    const body = (await response.json()) as { tag_name?: string; html_url?: string; draft?: boolean; prerelease?: boolean }
+    const body = (await response.json()) as { tag_name?: string; html_url?: string; draft?: boolean; prerelease?: boolean; assets?: ReleaseAsset[] }
     if (body?.draft || body?.prerelease) return null
     const tag = typeof body?.tag_name === "string" ? body.tag_name.replace(/^v/i, "") : null
     if (!tag) return null
-    return { version: tag, url: typeof body?.html_url === "string" ? body.html_url : RELEASES_PAGE }
+    const page = typeof body?.html_url === "string" ? body.html_url : RELEASES_PAGE
+    return { version: tag, url: (StandaloneRuntime && apkOf(body.assets, RELEASES_REPO)) || page }
   } catch {
     return null
   } finally {
@@ -101,10 +107,8 @@ export async function checkForUpdate(options?: {
   ignoreDismissed?: boolean
 }): Promise<AvailableUpdate | null> {
   if (Platform.OS !== "android") return null
-  // The releases above are the upstream app's. It has the same package name but
-  // no engine in it, so "updating" would replace this app with a remote client.
-  if (StandaloneRuntime) return null
-  const installerPackageName = await readInstallerPackageName()
+  // The stores only know the upstream app.
+  const installerPackageName = StandaloneRuntime ? null : await readInstallerPackageName()
   return resolveUpdate({
     storage,
     fetchLatest: fetchLatestRelease,
@@ -112,6 +116,7 @@ export async function checkForUpdate(options?: {
     force: options?.force,
     ignoreDismissed: options?.ignoreDismissed,
     installerPackageName,
+    intervalMs: StandaloneRuntime ? 6 * 60 * 60 * 1000 : undefined,
   })
 }
 

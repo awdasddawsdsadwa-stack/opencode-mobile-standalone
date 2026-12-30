@@ -255,3 +255,11 @@ export function shouldPrompt(input: {
   // older tag.
   return compareVersions(input.latestVersion as string, input.dismissedVersion) > 0
 }
+
+export type ReleaseAsset = { name?: string; browser_download_url?: string }
+
+/** The APK itself, so one tap downloads it. Only from the repository that was asked. */
+export function apkOf(assets: readonly ReleaseAsset[] | undefined, repo: string): string | null {
+  const apk = assets?.find((a) => a.name?.endsWith("-arm64.apk"))?.browser_download_url
+  return apk?.startsWith(`https://github.com/${repo}/releases/download/`) ? apk : null
+}

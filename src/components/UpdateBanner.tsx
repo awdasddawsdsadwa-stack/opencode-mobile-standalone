@@ -18,7 +18,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import { checkForUpdate, dismissUpdate, CURRENT_VERSION, type AvailableUpdate } from "../lib/update-check"
 
-export function UpdateBanner({ isDark }: { isDark: boolean }) {
+export function UpdateBanner() {
   const theme = useTheme()
   const styles = useMemo(() => createStyles(theme), [theme])
   const { t } = useTranslation()
@@ -52,18 +52,18 @@ export function UpdateBanner({ isDark }: { isDark: boolean }) {
   if (!update) return null
 
   return (
-    <View style={[styles.banner, ]} testID="update-banner">
+    <View style={styles.banner} testID="update-banner">
       <Ionicons name="arrow-up-circle" size={20} color={theme.interactive} />
       <View style={styles.text}>
-        <Text style={[styles.title, ]}>{t("update.available")}</Text>
-        <Text style={[styles.body, ]} numberOfLines={1}>
+        <Text style={styles.title}>{t("update.available")}</Text>
+        <Text style={styles.body} numberOfLines={1}>
           {t("update.body", { version: update.version, current: CURRENT_VERSION })}
         </Text>
       </View>
-      <TouchableOpacity onPress={onOpen} testID="update-banner-open" hitSlop={8}>
-        <Text style={[styles.action, ]}>{t("update.action")}</Text>
+      <TouchableOpacity onPress={onOpen} accessibilityRole="button" testID="update-banner-open" hitSlop={8}>
+        <Text style={styles.action}>{t("update.action")}</Text>
       </TouchableOpacity>
-      <TouchableOpacity onPress={onDismiss} testID="update-banner-dismiss" hitSlop={8}>
+      <TouchableOpacity onPress={onDismiss} accessibilityRole="button" accessibilityLabel={t("update.dismiss")} testID="update-banner-dismiss" hitSlop={8}>
         <Ionicons name="close" size={18} color={theme.textWeak} />
       </TouchableOpacity>
     </View>

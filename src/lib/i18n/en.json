@@ -549,7 +549,8 @@
     "body": "Version {{version}} is out. You're on {{current}}.",
     "action": "Get it",
     "dismiss": "Not now",
-    "upToDate": "Up to date"
+    "upToDate": "Up to date",
+    "none": "No newer version found"
   },
   "app": {
     "menu": "Open menu",
@@ -564,7 +565,8 @@
     "engine": "On-device engine",
     "thisPhone": "This phone",
     "phoneControl": "Phone control",
-    "talk": "Talk to the assistant"
+    "talk": "Talk to the assistant",
+    "localModels": "Models on your PC"
   },
   "sidebar": {
     "search": "Search chats",
@@ -645,7 +647,7 @@
     "up": "Parent folder"
   },
   "providers": {
-    "intro": "Paste an API key to use a provider's models. Keys are saved by the engine ({{place}}) and only go to that provider.",
+    "intro": "Sign in or paste an API key to use a provider's models. Keys are saved by the engine ({{place}}) and only go to that provider.",
     "search": "Search providers",
     "connected": "Connected",
     "apiKey": "API key",
@@ -674,7 +676,8 @@
         "title": "Sign in with a code",
         "hint": "If the others don't come back to the app"
       }
-    }
+    },
+    "localHint": "Ollama, LM Studio"
   },
   "background": {
     "title": "Keep working in the background",

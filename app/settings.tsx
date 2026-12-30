@@ -230,7 +230,7 @@ export default function SettingsScreen() {
           icon="information-circle-outline"
           title={t("settings.about.version")}
           subtitle={updateAvailable ? `${CURRENT_VERSION} → ${updateAvailable.version}` : CURRENT_VERSION}
-          onPress={updateAvailable ? () => void Linking.openURL(updateAvailable.url) : undefined}
+          onPress={() => void (updateAvailable ? Linking.openURL(updateAvailable.url) : checkForUpdate({ force: true, ignoreDismissed: true }).then((u) => (u ? setUpdateAvailable(u) : Alert.alert(t("update.none"), CURRENT_VERSION))))}
           chevron={!!updateAvailable}
         />
         <Row icon="book-outline" title={t("settings.about.docs.label")} subtitle={t("settings.about.docs.description")} chevron onPress={() => void Linking.openURL("https://opencode.ai/docs")} />

@@ -1,0 +1,111 @@
+/** Models that run on the user's own computer: Ollama, LM Studio, and anything else that speaks OpenAI's API. */
+
+export interface LocalModel {
+  id: string
+  tools: boolean
+  sees: boolean
+  context: number
+}
+
+export interface LocalServer {
+  kind: "ollama" | "other"
+  /** Without a path, such as http://192.168.1.20:11434 */
+  address: string
+  models: LocalModel[]
+}
+
+export const OLLAMA_PORT = 11434
+export const LM_STUDIO_PORT = 1234
+/** What the setup steps have the PC use. More needs more memory than most have. */
+const CONTEXT = 32768
+
+/** What people type: with or without http, port or path. Null when it can't be an address. */
+export function cleanAddress(text: string): string | null {
+  const m = /^(https?:\/\/)?(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?(?:\/.*)?$/i.exec(text.trim())
+  if (!m) return null
+  const secure = m[1]?.toLowerCase() === "https://"
+  const port = m[3] ? Number(m[3]) : secure ? null : OLLAMA_PORT
+  if (port !== null && (port < 1 || port > 65535)) return null
+  return `${secure ? "https" : "http"}://${m[2].toLowerCase()}${port === null ? "" : `:${port}`}`
+}
+
+export function providerID(server: Pick<LocalServer, "kind" | "address">): string {
+  if (server.kind === "ollama") return "pc-ollama"
+  return server.address.endsWith(`:${LM_STUDIO_PORT}`) ? "pc-lmstudio" : "pc-models"
+}
+
+export function providerName(id: string): string {
+  return id === "pc-ollama" ? "Ollama on my PC" : id === "pc-lmstudio" ? "LM Studio on my PC" : "Models on my PC"
+}
+
+type Get = (url: string, body?: unknown) => Promise<unknown>
+
+/** Ask the server at [address] what it has. Throws with a reason to show. */
+export async function readServer(address: string, get: Get): Promise<LocalServer> {
+  const tags = (await get(`${address}/api/tags`).catch(() => null)) as { models?: Array<{ name?: string; model?: string }> } | null
+  if (Array.isArray(tags?.models)) {
+    const names = tags.models.flatMap((m) => m.model ?? m.name ?? [])
+    const models = await Promise.all(names.map((id) => describe(address, id, get)))
+    return { kind: "ollama", address, models: models.filter((m): m is LocalModel => m !== null) }
+  }
+  const list = (await get(`${address}/v1/models`)) as { data?: Array<{ id?: string }> } | null
+  if (!Array.isArray(list?.data)) throw new Error("Something answers there, but it isn't Ollama or LM Studio.")
+  return {
+    kind: "other",
+    address,
+    models: list.data.flatMap((m) => (m.id && !/embed/i.test(m.id) ? [{ id: m.id, tools: true, sees: /vl\b|vision|llava/i.test(m.id), context: CONTEXT }] : [])),
+  }
+}
+
+async function describe(address: string, id: string, get: Get): Promise<LocalModel | null> {
+  const info = (await get(`${address}/api/show`, { model: id }).catch(() => null)) as { capabilities?: string[]; model_info?: Record<string, unknown> } | null
+  const can = info?.capabilities
+  // Embedding models can't chat. An older Ollama doesn't say what a model can do.
+  if (can && !can.includes("completion")) return null
+  const most = Object.entries(info?.model_info ?? {}).find(([key]) => key.endsWith(".context_length"))?.[1]
+  return { id, tools: can ? can.includes("tools") : true, sees: can?.includes("vision") ?? false, context: typeof most === "number" ? Math.min(most, CONTEXT) : CONTEXT }
+}
+
+/** OpenCode's own instructions and tools take about 7,000 tokens before the user has said a word. */
+export const LEAST_CONTEXT = 16384
+
+/** How much this Ollama really lets a model remember, which its own settings decide. Null when it can't say. */
+export async function loadedContext(address: string, id: string, get: Get): Promise<number | null> {
+  // Without a prompt this only loads the model.
+  await get(`${address}/api/generate`, { model: id, stream: false })
+  const running = (await get(`${address}/api/ps`)) as { models?: Array<{ name?: string; model?: string; context_length?: number }> } | null
+  return running?.models?.find((m) => m.model === id || m.name === id)?.context_length ?? null
+}
+
+/** Where models could be on the computers whose OpenCode the user already connected to, such as over Tailscale. */
+export function addressesOf(servers: ReadonlyArray<{ url: string }>): string[] {
+  const hosts = servers.flatMap((x) => /^https?:\/\/(\[[^\]]+\]|[^/:?#]+)/i.exec(x.url)?.[1] ?? []).filter((h) => !/^(localhost|127\.|\[::1\])/i.test(h))
+  return [...new Set(hosts)].flatMap((h) => [`http://${h}:${OLLAMA_PORT}`, `http://${h}:${LM_STUDIO_PORT}`])
+}
+
+/** The engine's settings for these models. */
+export function providerConfig(server: LocalServer, key: string) {
+  return {
+    name: providerName(providerID(server)),
+    npm: "@ai-sdk/openai-compatible",
+    options: {
+      baseURL: `${server.address}/v1`,
+      // Some clients refuse to start without one, and these servers ignore it.
+      apiKey: key.trim() || "local",
+      // Loading a large model can take minutes before the first word.
+      timeout: false,
+    },
+    models: Object.fromEntries(
+      server.models.map((m) => [
+        m.id,
+        {
+          name: m.id.replace(/:latest$/, ""),
+          tool_call: m.tools,
+          attachment: m.sees,
+          modalities: { input: m.sees ? ["text", "image"] : ["text"], output: ["text"] },
+          limit: { context: m.context, output: Math.min(8192, Math.floor(m.context / 2)) },
+        },
+      ]),
+    ),
+  }
+}

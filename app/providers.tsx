@@ -1,13 +1,14 @@
 import { useCallback, useMemo, useState } from "react"
 import { ActivityIndicator, Alert, FlatList, StyleSheet, Text, View } from "react-native"
-import { useFocusEffect } from "expo-router"
+import { router, useFocusEffect } from "expo-router"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTranslation } from "react-i18next"
-import { BottomCard, Button, Field, Notice, Row } from "../src/components/ui"
+import { BottomCard, Button, Field, Notice, Row, Section } from "../src/components/ui"
 import { ProviderSignIn } from "../src/components/ProviderSignIn"
 import { sortProviders, type ProviderAuth } from "../src/lib/provider-auth"
 import type { Theme } from "../src/lib/theme"
 import { useCatalog } from "../src/stores/catalog"
+import StandaloneRuntime from "../modules/standalone-runtime"
 import { useConnections } from "../src/stores/connections"
 import { useTheme } from "../src/stores/theme"
 
@@ -79,6 +80,11 @@ export default function ProvidersScreen() {
         ListHeaderComponent={
           <View style={s.header}>
             <Text style={s.intro}>{t("providers.intro", { place: connection?.name ?? t("app.thisPhone") })}</Text>
+            {StandaloneRuntime ? (
+              <Section>
+                <Row icon="desktop-outline" title={t("app.localModels")} subtitle={t("providers.localHint")} chevron onPress={() => router.push("/local-models")} testID="local-models" />
+              </Section>
+            ) : null}
             <Field value={query} onChangeText={setQuery} placeholder={t("providers.search")} testID="provider-search" />
             {error ? <Notice kind="error">{error}</Notice> : null}
           </View>
