@@ -185,6 +185,8 @@ class OpenCodeServerService : Service() {
 
     val bridgeToken = AgentEnvironment.loadOrCreateToken(tokenFile(this))
     AdbShellManager.init(this, bridgeToken)
+    val app = applicationContext
+    AdbShellBridgeServer.onAlert = { AgentAlerts.post(app, it) }
     // Both talk to the helper over a socket, which Android forbids on the main thread.
     executor.execute {
       AdbShellBridgeServer.start(bridgeToken)

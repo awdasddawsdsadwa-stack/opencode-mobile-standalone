@@ -1,0 +1,3 @@
+#!/system/bin/sh
+# Stands in for a desktop browser: hands the address to the app, which opens it.
+[ -n "$OPEN_URL_FILE" ] && printf "%s" "$1" > "$OPEN_URL_FILE.new" && mv "$OPEN_URL_FILE.new" "$OPEN_URL_FILE"

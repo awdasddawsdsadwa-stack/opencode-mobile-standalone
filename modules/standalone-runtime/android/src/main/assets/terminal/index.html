@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'self' 'unsafe-inline' file:">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #t { position: absolute; top: 6px; bottom: 0; left: 8px; right: 2px; }
+  .xterm .xterm-viewport { scrollbar-width: none; }
+  .xterm .xterm-viewport::-webkit-scrollbar { width: 0; }
+</style>
+</head>
+<body>
+<div id="t"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="addon-web-links.js"></script>
+<script>
+  const term = new Terminal({ fontSize: 12, lineHeight: 1.15, scrollback: 5000, cursorBlink: false, overviewRulerWidth: 1 })
+  const fit = new FitAddon.FitAddon()
+  term.loadAddon(fit)
+  term.loadAddon(new WebLinksAddon.WebLinksAddon((e, url) => Phone.open(url)))
+  term.open(document.getElementById("t"))
+  // Typing happens in the app's own text box. A tap here shouldn't open the keyboard.
+  term.textarea.setAttribute("inputmode", "none")
+  term.textarea.setAttribute("readonly", "")
+
+  term.onData((d) => Phone.input(d))
+  term.onBinary((d) => Phone.input(d))
+  term.onResize(({ rows, cols }) => Phone.size(rows, cols))
+  new ResizeObserver(() => { try { fit.fit() } catch {} }).observe(document.getElementById("t"))
+
+  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+  const write = (b64) => term.write(bytes(b64))
+  function colors(c) {
+    term.options.theme = c
+    document.body.style.background = c.background || "transparent"
+  }
+  function allText() {
+    const b = term.buffer.active, out = []
+    for (let i = 0; i < b.length; i++) {
+      const line = b.getLine(i), text = line.translateToString(true)
+      if (line.isWrapped && out.length) out[out.length - 1] += text
+      else out.push(text)
+    }
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  }
+
+  // xterm.js scrolls with a wheel. Turn a finger into one, so it also works in full-screen programs.
+  const el = document.getElementById("t")
+  let last = null, rest = 0, speed = 0, at = 0, glide = 0
+  const wheel = (y, dy) => {
+    rest += dy
+    const step = term.options.fontSize * 1.15
+    const lines = Math.trunc(rest / step)
+    if (!lines) return
+    rest -= lines * step
+    const target = el.querySelector(".xterm-screen")
+    target.dispatchEvent(new WheelEvent("wheel", { deltaY: lines, deltaMode: 1, clientX: innerWidth / 2, clientY: y, bubbles: true, cancelable: true }))
+  }
+  el.addEventListener("touchstart", (e) => { cancelAnimationFrame(glide); last = e.touches[0].clientY; rest = speed = 0; at = e.timeStamp }, { capture: true, passive: true })
+  el.addEventListener("touchmove", (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const y = e.touches[0].clientY, dy = last - y
+    speed = dy / Math.max(1, e.timeStamp - at)
+    at = e.timeStamp
+    last = y
+    wheel(y, dy)
+  }, { capture: true, passive: false })
+  el.addEventListener("touchend", () => {
+    const y = last
+    const go = () => { speed *= 0.94; if (Math.abs(speed) > 0.05) { wheel(y, speed * 16); glide = requestAnimationFrame(go) } }
+    if (Math.abs(speed) > 0.3) go()
+  }, { capture: true, passive: true })
+
+  document.fonts.ready.then(() => { fit.fit(); Phone.size(term.rows, term.cols); Phone.ready() })
+</script>
+</body>
+</html>

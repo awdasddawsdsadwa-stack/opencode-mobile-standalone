@@ -14,6 +14,7 @@ import { useSessions } from "../../stores/sessions"
 import { useStandalone } from "../../stores/standalone"
 import { useTheme } from "../../stores/theme"
 import { useUi } from "../../stores/ui"
+import { useClaudeCode } from "../../stores/claude-code"
 import { BottomCard, Button, Field, IconButton, Row, StatusDot, type IconName } from "../ui"
 
 function rowKeyExtractor(row: SidebarRow): string {
@@ -52,7 +53,7 @@ export function Sidebar() {
 
   const rows = useMemo(() => sidebarRows(sessions, query), [sessions, query])
 
-  const go = (path: "/files" | "/terminal" | "/settings") => {
+  const go = (path: "/files" | "/terminal" | "/settings" | "/claude-code") => {
     close()
     if (pathname !== path) router.push(path)
   }
@@ -152,6 +153,8 @@ export function Sidebar() {
         <IconButton icon="close" label={t("common.close")} onPress={close} />
       </View>
 
+      <ModeSwitch claude={pathname === "/claude-code"} onOpenCode={newChat} onClaudeCode={() => go("/claude-code")} />
+
       <NavRow icon="create-outline" title={t("app.newChat")} onPress={newChat} testID="new-session-fab" strong />
       <NavRow icon="folder-outline" title={t("app.files")} onPress={() => go("/files")} testID="nav-files" />
       <NavRow icon="terminal-outline" title={t("app.terminal")} onPress={() => go("/terminal")} testID="nav-terminal" />
@@ -215,6 +218,25 @@ export function Sidebar() {
   )
 }
 
+/** Which of the two programs to work with. Each keeps its own chats; folders and phone tools are the same. */
+function ModeSwitch({ claude, onOpenCode, onClaudeCode }: { claude: boolean; onOpenCode: () => void; onClaudeCode: () => void }) {
+  const theme = useTheme()
+  const styles = useMemo(() => createStyles(theme), [theme])
+  const supported = useClaudeCode((s) => s.phase !== "unsupported")
+  if (!supported) return null
+  const option = (title: string, selected: boolean, onPress: () => void, testID: string) => (
+    <Pressable onPress={selected ? close : onPress} accessibilityRole="tab" accessibilityState={{ selected }} testID={testID} style={[styles.mode, selected && styles.modeSelected]}>
+      <Text style={[styles.modeText, selected && styles.modeTextSelected]}>{title}</Text>
+    </Pressable>
+  )
+  return (
+    <View style={styles.modes} accessibilityRole="tablist">
+      {option("OpenCode", !claude, onOpenCode, "mode-opencode")}
+      {option("Claude Code", claude, onClaudeCode, "mode-claude-code")}
+    </View>
+  )
+}
+
 function NavRow({ icon, title, onPress, testID, strong }: { icon: IconName; title: string; onPress: () => void; testID: string; strong?: boolean }) {
   const theme = useTheme()
   const styles = useMemo(() => createStyles(theme), [theme])
@@ -272,6 +294,11 @@ const createStyles = (t: Theme) =>
     top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: 20, paddingRight: 10, marginBottom: 6 },
     brand: { fontSize: 21, fontWeight: "700", letterSpacing: -0.4, color: t.textStrong },
     nav: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 46, paddingHorizontal: 12, marginHorizontal: 8, borderRadius: 12 },
+    modes: { flexDirection: "row", marginHorizontal: 14, marginBottom: 8, padding: 3, borderRadius: 14, backgroundColor: t.surfaceInteractiveWeak },
+    mode: { flex: 1, minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 11 },
+    modeSelected: { backgroundColor: t.surfaceRaised },
+    modeText: { fontSize: 14, color: t.textWeak },
+    modeTextSelected: { fontWeight: "600", color: t.textStrong },
     navText: { fontSize: 16, color: t.textStrong },
     search: {
       flexDirection: "row",

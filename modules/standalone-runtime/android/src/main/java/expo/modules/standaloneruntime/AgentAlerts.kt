@@ -53,6 +53,12 @@ class AgentAlerts : Service() {
     /** Runs off the main thread: it asks the engine for the chat's title and reply. */
     private fun show(app: Context, a: Alert) {
       val config = AssistantConfig.read(app)
+      if (a.session == AgentEnvironment.CLAUDE_SESSION) {
+        if (config.optJSONObject("alerts")?.optBoolean(a.kind, true) == false || onScreen()) return
+        if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val heading = when (a.kind) { "completed" -> "Finished"; "questions" -> "Question"; "permissions" -> "Needs your OK"; else -> "Something went wrong" }
+        return notify(app, a.session, "$heading · Claude Code", a.text.ifBlank { "Open the app to see it" }, "claude-code")
+      }
       val client = AssistantClient("http://127.0.0.1:${config.optInt("port", 4096)}", config.optString("password"), a.directory)
       if (a.kind == "permissions" && config.optBoolean("skipApprovals") && a.request.isNotEmpty() && client.ready()) {
         // The app answers too when it is awake; whoever is second gets an error that means nothing.
@@ -111,8 +117,8 @@ class AgentAlerts : Service() {
       work.execute { runCatching { send(app, "assistant", "Assistant", text, open) } }
     }
 
-    private fun notify(app: Context, session: String, title: String, body: String) {
-      val open = Intent(Intent.ACTION_VIEW, Uri.parse("opencode://session/$session")).setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    private fun notify(app: Context, session: String, title: String, body: String, page: String = "session/$session") {
+      val open = Intent(Intent.ACTION_VIEW, Uri.parse("opencode://$page")).setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       send(app, session, title, body, PendingIntent.getActivity(app, session.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
     }
 

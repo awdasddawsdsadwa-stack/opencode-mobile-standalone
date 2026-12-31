@@ -16,4 +16,5 @@ export type {
   WorkspaceList,
   WorkspaceProject,
   DevToolsStatus,
+  ClaudeCodeState,
 } from "./src/StandaloneRuntimeModule"

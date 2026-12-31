@@ -4,11 +4,12 @@ package expo.modules.standaloneruntime
 object AdbShellBridgeServer {
   const val BRIDGE_PORT = 4097
   private var server: BridgeServer? = null
+  @Volatile var onAlert: (Alert) -> Unit = {}
 
   @Synchronized
   fun start(token: String) {
     if (server != null || ShellHelper.ping(token) != null) return
-    val next = BridgeServer(BRIDGE_PORT, token, AdbShellManager, { AdbShellManager.getStatus() }, onShutdown = ::stop)
+    val next = BridgeServer(BRIDGE_PORT, token, AdbShellManager, { AdbShellManager.getStatus() }, onShutdown = ::stop, onAlert = { onAlert(it) })
     try {
       next.start()
       server = next

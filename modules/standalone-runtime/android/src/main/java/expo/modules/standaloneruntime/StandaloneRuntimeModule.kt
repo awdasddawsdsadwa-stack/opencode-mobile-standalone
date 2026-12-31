@@ -59,12 +59,35 @@ class StandaloneRuntimeModule : Module() {
     // From Android, not from the bundled script: the two can disagree.
     Constant("appVersion") { AppUpdate.versionName(ctx()) }
 
-    Events("onTerminalOutput", "onTerminalExit", "onUpdate")
+    Events("onTerminalOutput", "onTerminalExit", "onUpdate", "onClaudeCode")
 
     OnCreate {
       AppUpdate.onChange = { sendEvent("onUpdate", it.toMap()) }
       runCatching { AppUpdate.cleanUp(ctx()) }
+      ClaudeCode.onChange = { sendEvent("onClaudeCode", it.toMap()) }
     }
+
+    View(TerminalView::class) {
+      Prop("colors") { _: TerminalView, json: String -> Terminal.setColors(json) }
+    }
+
+    AsyncFunction("getClaudeCode") Coroutine { -> withContext(Dispatchers.IO) { ClaudeCode.state(ctx()).toMap() } }
+
+    AsyncFunction("installClaudeCode") { ClaudeCode.install(ctx()) }
+
+    AsyncFunction("cancelClaudeCode") { ClaudeCode.cancel(ctx()) }
+
+    AsyncFunction("removeClaudeCode") Coroutine { everything: Boolean -> withContext(Dispatchers.IO) { ClaudeCode.remove(ctx(), everything) } }
+
+    AsyncFunction("startClaudeCode") Coroutine { workDir: String, resume: Boolean -> withContext(Dispatchers.IO) { ClaudeCode.start(ctx(), workDir, resume) } }
+
+    AsyncFunction("closeClaudeCode") Coroutine { -> withContext(Dispatchers.IO) { ClaudeCode.close(ctx()) } }
+
+    AsyncFunction("sendClaudeCode") { text: String -> ClaudeCode.send(ctx(), text) }
+
+    AsyncFunction("keyClaudeCode") { keys: String -> ClaudeCode.keys(keys) }
+
+    AsyncFunction("readClaudeCode") { promise: Promise -> Terminal.readText { promise.resolve(it) } }
 
     AsyncFunction("downloadUpdate") { url: String, version: String -> AppUpdate.download(ctx(), url, version) }
 

@@ -125,12 +125,15 @@ class ControlBar : Service() {
     super.onDestroy()
   }
 
+  @Volatile private var claude = false
+
   private fun tick() {
     val request = JSONObject().put("bar", area?.let { JSONArray(it.toList()) } ?: JSONObject.NULL)
     val state = Assistant.control(this, request)
     val now = System.currentTimeMillis()
     val question = state?.optJSONObject("question")?.takeUnless { it.optBoolean("access") }
     val active = state?.optBoolean("active") == true
+    if (state != null) claude = state.optBoolean("claude")
     main.post {
       // Queued before the service closed: drawing now would leave a bar nobody can remove.
       if (closed) return@post
@@ -417,6 +420,8 @@ class ControlBar : Service() {
 
   private fun stop() {
     showStep("Stopping", dock)
+    // Esc is how Claude Code is interrupted.
+    if (claude) ClaudeCode.keys("\u001b")
     Assistant.stop(this)
   }
 

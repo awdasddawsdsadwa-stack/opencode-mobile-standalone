@@ -169,7 +169,34 @@ export interface AssistantOptions {
   skipAnimations?: boolean
 }
 
+export interface ClaudeCodeState {
+  /** "none" is not downloaded yet, "unsupported" is a build without its helpers. */
+  phase: "unsupported" | "none" | "downloading" | "unpacking" | "ready" | "failed"
+  done: number
+  total: number
+  error: string | null
+  /** The version on this phone. */
+  version: string | null
+  running: boolean
+  exitCode: number | null
+}
+
 interface StandaloneRuntimeNative {
+  /** Claude Code in a terminal of its own. Changes come as "onClaudeCode" events. */
+  getClaudeCode(): Promise<ClaudeCodeState>
+  /** Also gets a newer version. */
+  installClaudeCode(): Promise<void>
+  cancelClaudeCode(): Promise<void>
+  /** Also its sign-in, chats and settings when everything is true. */
+  removeClaudeCode(everything: boolean): Promise<void>
+  startClaudeCode(workDir: string, resume: boolean): Promise<void>
+  closeClaudeCode(): Promise<void>
+  /** Text and then Enter. */
+  sendClaudeCode(text: string): Promise<void>
+  /** Exactly these keys. */
+  keyClaudeCode(keys: string): Promise<void>
+  /** What its terminal shows, as text. */
+  readClaudeCode(): Promise<string>
   /** The installed version, as Android knows it. */
   readonly appVersion: string | null
   /** Progress comes as "onUpdate" events. */

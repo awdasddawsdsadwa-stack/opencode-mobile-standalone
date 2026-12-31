@@ -58,6 +58,7 @@ object ShellHelper {
       showRequest = { shell.exec("am start -n ${DeviceTools.quote("$packageName/${PhoneRequestActivity::class.java.name}")}", 15) },
       onEngine = watcher::watch,
       thinking = thinking,
+      onAlert = { shell.exec(AgentAlerts.command(packageName, it), 20) },
     )
     if (!takeOver(server, token)) {
       System.err.println("port $PORT is taken by something else")

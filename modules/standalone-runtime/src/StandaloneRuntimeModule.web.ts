@@ -18,6 +18,15 @@ const unavailable = async (): Promise<never> => {
 
 export default {
   appVersion: null,
+  getClaudeCode: async () => ({ phase: "unsupported" as const, done: 0, total: 0, error: null, version: null, running: false, exitCode: null }),
+  installClaudeCode: unavailable,
+  cancelClaudeCode: unavailable,
+  removeClaudeCode: unavailable,
+  startClaudeCode: unavailable,
+  closeClaudeCode: unavailable,
+  sendClaudeCode: unavailable,
+  keyClaudeCode: unavailable,
+  readClaudeCode: async () => "",
   downloadUpdate: async () => {},
   installUpdate: async () => {},
   cancelUpdate: async () => {},

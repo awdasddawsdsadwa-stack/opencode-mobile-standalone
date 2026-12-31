@@ -145,10 +145,27 @@ object AgentEnvironment {
    * What the model needs to know about this machine, and nothing it can find
    * out by itself. It is sent with every request, so it stays short.
    */
-  fun instructions(p: Paths): String = """
+  fun instructions(p: Paths): String = describe(
+    p,
+    engine = "opencode runs natively here",
+    calling = "If you have an `execute` tool, the device tools live inside it: `return await tools.$MCP_NAME.device_status({})`. Otherwise call them by name.",
+    shell = "The shell is `mksh` with `toybox`, not bash with GNU tools. Avoid bash arrays, `[[ ]]` regexes, `sed -i ''` and GNU-only flags.",
+    script = "sh script.sh",
+  )
+
+  /** The same for Claude Code, which brings its own shell. */
+  fun claudeInstructions(p: Paths): String = describe(
+    p,
+    engine = "Claude Code runs natively here",
+    calling = "",
+    shell = "The shell is bash 5.2, but the commands are Android's `toybox`, not GNU tools. Avoid GNU-only flags. There is no `/tmp`: use `\$TMPDIR`.",
+    script = "bash script.sh",
+  )
+
+  private fun describe(p: Paths, engine: String, calling: String, shell: String, script: String): String = """
 # You are running on the user's Android phone
 
-opencode runs natively here, as an unprivileged app. This is not a desktop Linux box, even where the environment says `Platform: linux`.
+$engine, as an unprivileged app. This is not a desktop Linux box, even where the environment says `Platform: linux`.
 
 It makes no difference where you, the model, are hosted. You may be running on the user's PC (Ollama, LM Studio) or in a data centre, but every tool, command, file and path is on this phone. You have no access to that PC: don't use Windows or macOS paths or commands, and don't say you are on a computer. "My device", "here" and "this" mean the phone.
 
@@ -156,19 +173,17 @@ It makes no difference where you, the model, are hosted. You may be running on t
 1. **App sandbox**: your normal `bash`/read/edit tools. Full access to the workspace, `${p.workspace}`, and to `~` (`${p.home}`). Use this for project work.
 2. **Device shell**: the `$MCP_NAME` MCP tools, running as Android's `shell` user (uid 2000). Use it for things the sandbox can't reach: `/sdcard/Android/data`, installed apps (`pm`, `am`), `dumpsys`, `settings`, `logcat`, screenshots.
 
-If you have an `execute` tool, the device tools live inside it: `return await tools.$MCP_NAME.device_status({})`. Otherwise call them by name.
-
-The device shell only works after the user pairs Wireless debugging. Call `device_status` once before you rely on it. If it is not connected, tell the user to open Settings > Phone access, and carry on with whatever the sandbox can do.
+${if (calling.isEmpty()) "" else calling + "\n\n"}The device shell only works after the user pairs Wireless debugging. Call `device_status` once before you rely on it. If it is not connected, tell the user to open Settings > Phone access, and carry on with whatever the sandbox can do.
 
 ${if (!p.phoneControl) "Phone control is switched off in Settings, so you can't tap or type in apps." else """To do something in the phone's apps (open, tap, type, change a setting, send a message), use the `phone` tools. They ask the user for permission by themselves. You can do this in any chat; don't send them to another agent or to Settings."""}
 
 The device shell ${if (p.sharedWorkspace) "can also see this workspace, because it is on shared storage." else "can NOT see `${p.workspace}`: that folder is private to the app. To hand a file over, copy it through `/sdcard/Download`."}
 
 ## What is and isn't installed
-- The shell is `mksh` with `toybox`, not bash with GNU tools. Avoid bash arrays, `[[ ]]` regexes, `sed -i ''` and GNU-only flags.
+- $shell
 - `git`, `python3`, `node`, `npm` and compilers are not part of Android. Check with `command -v` before planning around one.
 - If the user installed Developer tools (Settings > Phone access), `git`, `python3`, `gh`, `jq`, `rg`, `curl`, `jadx` and `apktool` run through the device shell from `/data/local/tmp/re-tools/bin`. More packages: `re-guest 'apk add --no-cache <name>'`.
-- Files in the workspace can't be executed directly (Android blocks it). Run scripts through their interpreter: `sh script.sh`.
+- Files in the workspace can't be executed directly (Android blocks it). Run scripts through their interpreter: `$script`.
 
 ## Working well here
 - Memory and battery are limited. Prefer targeted reads and searches over dumping whole trees or logs.
@@ -329,6 +344,74 @@ alias ll='ls -la'
       mapOf("id" to id, "address" to p.optJSONObject("options")?.optString("baseURL").orEmpty().removeSuffix("/v1"), "models" to (p.optJSONObject("models")?.length() ?: 0))
     }.toList()
   }
+
+  /**
+   * The same MCP servers in the form Claude Code reads. What it may use without
+   * asking is up to its own settings, so nothing is approved here.
+   */
+  fun claudeMcps(configText: String?): JSONObject {
+    val mcp = runCatching { JSONObject(configText ?: "{}") }.getOrNull()?.optJSONObject("mcp") ?: JSONObject()
+    val out = JSONObject()
+    for (name in mcp.keys()) {
+      val entry = mcp.optJSONObject(name) ?: continue
+      if (!entry.optBoolean("enabled", true)) continue
+      val id = name.replace(Regex("[^A-Za-z0-9_-]"), "_")
+      if (entry.optString("type", "remote") == "remote") {
+        val url = entry.optString("url").ifEmpty { null } ?: continue
+        val headers = variables(entry.optJSONObject("headers"))
+        // It can see pictures. The eyesight test is for models nobody knows.
+        if (name == PHONE_MCP_NAME) headers.put(SEES_HEADER, "1")
+        out.put(id, JSONObject().put("type", "http").put("url", url).put("headers", headers))
+      } else {
+        val command = entry.optJSONArray("command")?.takeIf { it.length() > 0 } ?: continue
+        val args = JSONArray().apply { for (i in 1 until command.length()) put(command.get(i)) }
+        out.put(id, JSONObject().put("type", "stdio").put("command", command.getString(0)).put("args", args).put("env", variables(entry.optJSONObject("environment"))))
+      }
+    }
+    return JSONObject().put("mcpServers", out)
+  }
+
+  const val CLAUDE_EVENTS = "/claude-events"
+  /** Stands in for a chat's id in notifications about Claude Code. */
+  const val CLAUDE_SESSION = "claude-code"
+
+  /** Extra settings for Claude Code: it tells this app when it is done or needs the user. */
+  fun claudeSettings(port: Int, token: String): JSONObject {
+    val tell = JSONObject().put("type", "http").put("url", "http://127.0.0.1:$port$CLAUDE_EVENTS").put("timeout", 5)
+      .put("headers", JSONObject().put("Authorization", "Bearer $token"))
+    val hooks = JSONObject()
+    for (event in listOf("Stop", "StopFailure", "Interrupt", "Notification")) hooks.put(event, JSONArray().put(JSONObject().put("hooks", JSONArray().put(tell))))
+    return JSONObject().put("hooks", hooks)
+  }
+
+  fun claudeEnded(event: JSONObject) = event.optString("hook_event_name") in listOf("Stop", "StopFailure", "Interrupt")
+
+  fun claudeAlert(event: JSONObject): Alert? {
+    fun alert(kind: String, text: String) = Alert(kind, CLAUDE_SESSION, text.replace(Regex("\\s+"), " ").trim().take(300), "")
+    return when (event.optString("hook_event_name")) {
+      "Stop" -> alert("completed", AssistantClient.speakable(event.optString("last_assistant_message")))
+      "StopFailure" -> alert("errors", event.optString("last_assistant_message"))
+      "Notification" -> when (event.optString("notification_type")) {
+        "permission_prompt" -> alert("permissions", event.optString("message"))
+        "agent_needs_input", "elicitation_dialog", "elicitation_url_dialog" -> alert("questions", event.optString("message"))
+        else -> null
+      }
+      else -> null
+    }
+  }
+
+  const val SEES_HEADER = "X-Model-Sees"
+
+  /** opencode writes {env:NAME} where Claude Code writes ${'$'}{NAME}. */
+  private fun variables(from: JSONObject?): JSONObject {
+    val out = JSONObject()
+    from?.keys()?.forEach { out.put(it, from.optString(it).replace(Regex("""\{env:(\w+)\}"""), "\\${'$'}{${'$'}1}")) }
+    return out
+  }
+
+  /** Public servers only when the phone won't say which ones it uses. */
+  fun resolvConf(servers: List<String>): String =
+    servers.ifEmpty { listOf("1.1.1.1", "8.8.8.8") }.joinToString("") { "nameserver $it\n" } + "options timeout:3 attempts:2\n"
 
   /** Servers other apps on this phone provide. They come and go with those apps. */
   fun localMcps(configText: String?): Set<String> = parseMcps(configText)

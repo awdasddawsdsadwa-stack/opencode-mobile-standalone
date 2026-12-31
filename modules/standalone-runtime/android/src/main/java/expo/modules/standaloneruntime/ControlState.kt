@@ -38,6 +38,8 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   private var returnedAt = 0L
   private val vision = HashMap<String, Boolean>()
   private var step = ""
+  /** Claude Code is using the phone, not one of the app's own chats. */
+  private var byClaude = false
   private var lastUsedAt = 0L
   private var stoppedAt = 0L
   private var barSeenAt = 0L
@@ -117,7 +119,16 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   }
 
   /** Null when this model has not been tested. */
-  fun canSee(): Boolean? = synchronized(lock) { vision[model] }
+  fun canSee(): Boolean? = if (sees.get() == true) true else synchronized(lock) { vision[model] }
+
+  private val sees = ThreadLocal<Boolean>()
+
+  /** For a call from an AI other than the chosen [model], known to see pictures. */
+  fun <T> seeing(known: Boolean, what: () -> T): T {
+    if (!known) return what()
+    sees.set(true)
+    try { return what() } finally { sees.remove() }
+  }
 
   fun setCanSee(value: Boolean?) = synchronized(lock) {
     if (value == null) vision.remove(model) else vision[model] = value
@@ -159,10 +170,14 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
     lock.notifyAll()
   }
 
+  /** Claude Code finished. A chat that is using the phone meanwhile goes on. */
+  fun claudeFinished() = synchronized(lock) { if (byClaude) finish() }
+
   /** Every action goes through here first. */
   fun begin(what: String) = synchronized(lock) {
     checkStopped()
     step = what
+    byClaude = sees.get() == true
     lastUsedAt = now()
   }
 
@@ -274,6 +289,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
       .put("mode", mode)
       .put("unattended", unattended)
       .put("active", active())
+      .put("claude", active() && byClaude)
       .put("step", step)
       .put("dock", dock)
       .put("hidden", hidden)
