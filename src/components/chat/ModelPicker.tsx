@@ -26,10 +26,11 @@ interface Props {
   providers: Provider[]
   selected: { providerID: string; modelID: string } | null
   onSelect: (providerID: string, modelID: string) => void
+  onOpen?: () => void
   sheetRef: React.RefObject<BottomSheet | null>
 }
 
-export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) {
+export function ModelPicker({ providers, selected, onSelect, onOpen, sheetRef }: Props) {
   const theme = useTheme()
   const s = useMemo(() => createStyles(theme), [theme])
   const { t } = useTranslation()
@@ -105,6 +106,7 @@ export function ModelPicker({ providers, selected, onSelect, sheetRef }: Props) 
       handleIndicatorStyle={{ backgroundColor: theme.textWeaker }}
       backdropComponent={SheetBackdrop}
       onChange={(idx) => {
+        if (idx === 0) onOpen?.()
         if (idx !== -1) return
         setSearch("")
         // Closed by a tap beside it, with the keyboard still up.

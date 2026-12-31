@@ -4,9 +4,9 @@ import { useFocusEffect } from "expo-router"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import StandaloneRuntime from "../modules/standalone-runtime"
 import { Button, Field, Notice, Row, Section } from "../src/components/ui"
-import { addressesOf, cleanAddress, LEAST_CONTEXT, loadedContext, LM_STUDIO_PORT, OLLAMA_PORT, providerConfig, providerID, providerName, readServer, runningContext, type LocalModel, type LocalServer } from "../src/lib/local-models"
+import { addressesOf, cleanAddress, LEAST_CONTEXT, loadedContext, isThisPhone, LM_STUDIO_PORT, OLLAMA_PORT, providerConfig, providerID, providerName, readServer, runningContext, type LocalModel, type LocalServer } from "../src/lib/local-models"
 import { askPc } from "../src/lib/pc-request"
-import { useCatalog } from "../src/stores/catalog"
+import { useCatalog, waitForProvider } from "../src/stores/catalog"
 import { BUILT_IN_ID, useConnections } from "../src/stores/connections"
 import { useStandalone } from "../src/stores/standalone"
 import { useTheme } from "../src/stores/theme"
@@ -33,6 +33,7 @@ export default function LocalModelsScreen() {
   const [found, setFound] = useState<LocalServer[] | null>(null)
   const [saved, setSaved] = useState<Saved[]>([])
   const [help, setHelp] = useState(false)
+  const [listing, setListing] = useState(false)
   const [models, setModels] = useState<LocalModel[]>([])
 
   const load = useCallback(async () => {
@@ -47,8 +48,29 @@ export default function LocalModelsScreen() {
 
   const refreshModels = () => {
     if (!onPhone) return
-    // The engine needs a moment to notice its new settings.
-    for (const ms of [1500, 5000]) setTimeout(() => void useCatalog.getState().load(connection?.directory), ms)
+    for (const ms of [1500, 5000, 15_000]) setTimeout(() => void useCatalog.getState().load(connection?.directory), ms)
+  }
+
+  /** Only say the models are in the list once they are. */
+  const showInList = async (id: string, count: number) => {
+    setListing(true)
+    const there = await waitForProvider(id)
+    setListing(false)
+    if (there) return Alert.alert("Connected", `${count === 1 ? "1 model is" : `${count} models are`} at the top of the model list now, under “${providerName(id)}”.`)
+    Alert.alert("One more step", "Your models are saved, but the engine hasn't picked them up. Restart it to finish. That stops anything the AI is doing now.", [
+      { text: "Later", style: "cancel" },
+      {
+        text: "Restart engine",
+        onPress: () => {
+          setListing(true)
+          const { startServer, infiniteActiveProxy } = useStandalone.getState()
+          void startServer(infiniteActiveProxy)
+            .then(() => waitForProvider(id, 60_000))
+            .then((ok) => Alert.alert(ok ? "Connected" : "Still not there", ok ? `Your models are at the top of the model list, under “${providerName(id)}”.` : "Send a screenshot of this page and of the model list."))
+            .finally(() => setListing(false))
+        },
+      },
+    ])
   }
 
   /** Too little memory makes a model forget its instructions, such as that it works on a phone. */
@@ -73,15 +95,13 @@ export default function LocalModelsScreen() {
     await StandaloneRuntime?.saveProviderConfig(id, JSON.stringify(providerConfig(server, key)))
     setFound(null)
     await load()
-    refreshModels()
     void checkMemory(server)
     setModels(server.models)
-    Alert.alert(
-      "Connected",
-      `${server.models.length === 1 ? "1 model is" : `${server.models.length} models are`} in the model list now, under “${providerName(id)}”.` +
-        (onPhone ? "" : `\n\nYou're connected to ${connection?.name ?? "another computer"} now, so the AI works there. To let it work on this phone, switch to this phone.`),
-      onPhone ? undefined : [{ text: "Not now", style: "cancel" }, { text: "Use this phone", onPress: () => void useStandalone.getState().ensureBuiltInServerRunning({ activate: true }) }],
-    )
+    if (onPhone) return void showInList(id, server.models.length)
+    Alert.alert("Connected", `Your models are saved for this phone. You're connected to ${connection?.name ?? "another computer"} now, so the AI works there. To let it work on this phone, switch to this phone.`, [
+      { text: "Not now", style: "cancel" },
+      { text: "Use this phone", onPress: () => void useStandalone.getState().ensureBuiltInServerRunning({ activate: true }).then((ok) => (ok ? showInList(id, server.models.length) : undefined)) },
+    ])
   }
 
   const search = async () => {
@@ -106,11 +126,24 @@ export default function LocalModelsScreen() {
     if (!clean) return Alert.alert("That's not an address", "It looks like 192.168.1.20 or 192.168.1.20:11434.")
     setBusy("connect")
     try {
-      await save(await readServer(clean, (url, body) => askPc(url, key.trim(), body)))
+      // A phone that runs a model itself has little memory left to answer quickly.
+      const patience = isThisPhone(clean) ? 45_000 : 8000
+      await save(await readServer(clean, (url, body) => askPc(url, key.trim(), body, patience)))
     } catch (err) {
-      const unreachable = /network request failed|abort|timed? ?out/i.test(messageOf(err))
-      if (unreachable) setHelp(true)
-      Alert.alert("Couldn't connect", unreachable ? `Nothing answers at ${clean}. Check that the PC is on, on the same Wi-Fi, and set up as described on this page.` : messageOf(err))
+      const slow = /abort|timed? ?out/i.test(messageOf(err))
+      const refused = /network request failed/i.test(messageOf(err))
+      const here = isThisPhone(clean)
+      if ((slow || refused) && !here) setHelp(true)
+      Alert.alert(
+        "Couldn't connect",
+        slow
+          ? `${clean} didn't answer in time. ${here ? "Keep the app that runs the model on screen, close other apps, and try again." : "Check that the PC is on and on the same network."}`
+          : refused
+            ? here
+              ? `Nothing is running at ${clean}. Start the model in its app first, and check that Android didn't close it.`
+              : `Nothing answers at ${clean}. Check that the PC is on, on the same Wi-Fi, and set up as described on this page.`
+            : messageOf(err),
+      )
     } finally {
       setBusy(null)
     }
@@ -134,6 +167,7 @@ export default function LocalModelsScreen() {
         </Section>
       ) : null}
 
+      {listing ? <Notice kind="info">Adding your models to the list…</Notice> : null}
       {memory?.state === "checking" ? <Notice kind="info">Checking how much your PC lets the AI remember. This can take a minute…</Notice> : null}
       {memory?.state === "done" && memory.context < LEAST_CONTEXT ? (
         <Notice kind="error">{`Your PC lets the AI remember only ${memory.context.toLocaleString()} tokens. OpenCode's instructions alone need about 7,000, so the PC throws half of them away. The AI then can't use tools and doesn't know it's on your phone. On the PC, open the settings of Ollama or LM Studio and set the context length to 32k.`}</Notice>

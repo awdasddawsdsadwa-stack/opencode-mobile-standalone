@@ -1,3 +1,4 @@
+import { ownFirst } from "../lib/local-models"
 import { create } from "zustand"
 import { useConnections } from "./connections"
 import type { Agent, Command } from "../lib/sdk"
@@ -62,6 +63,21 @@ interface CatalogState {
 export function modelToSend(): ModelSelection | undefined {
   const { model, loaded } = useCatalog.getState()
   return model ?? (loaded ? undefined : (useSettings.getState().lastModel ?? undefined))
+}
+
+/**
+ * Wait until the engine lists a provider that was just saved. It reads its
+ * settings by itself, but on a slow phone that takes a while. False when it
+ * doesn't come.
+ */
+export async function waitForProvider(id: string, timeoutMs = 30_000): Promise<boolean> {
+  const end = Date.now() + timeoutMs
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1500))
+    await useCatalog.getState().load(useConnections.getState().activeConnection?.directory)
+    if (useCatalog.getState().providers.some((p) => p.id === id)) return true
+    if (Date.now() >= end) return false
+  }
 }
 
 export const useCatalog = create<CatalogState>((set, get) => ({
@@ -140,7 +156,7 @@ export const useCatalog = create<CatalogState>((set, get) => ({
     set((state) => ({
       agents: visible,
       commands,
-      providers,
+      providers: ownFirst(providers),
       defaults,
       agent,
       model,

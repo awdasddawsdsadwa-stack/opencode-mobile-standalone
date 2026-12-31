@@ -8,6 +8,7 @@ import * as ImagePicker from "expo-image-picker"
 import type BottomSheet from "@gorhom/bottom-sheet"
 import type { Theme } from "../../lib/theme"
 import StandaloneRuntime from "../../../modules/standalone-runtime"
+import { useConnections } from "../../stores/connections"
 import { ModelWarning } from "./ModelWarning"
 import { fastTwin } from "../../lib/fast-mode"
 import { useSpeech } from "../../lib/speech"
@@ -326,7 +327,7 @@ export function ComposerPickers({ sheets, sessionID }: { sheets: ComposerSheets;
   const variants = model ? providers.find((p) => p.id === model.providerID)?.models.find((m) => m.id === model.modelID)?.variants : undefined
   return (
     <>
-      <ModelPicker sheetRef={sheets.modelRef} providers={providers} selected={model} onSelect={(providerID, modelID) => chooseModel({ providerID, modelID }, sessionID)} />
+      <ModelPicker onOpen={() => void useCatalog.getState().load(useConnections.getState().activeConnection?.directory)} sheetRef={sheets.modelRef} providers={providers} selected={model} onSelect={(providerID, modelID) => chooseModel({ providerID, modelID }, sessionID)} />
       <VariantPicker sheetRef={sheets.variantRef} variants={variants} selected={variant} onSelect={(next) => setVariant(next, sessionID)} />
     </>
   )
