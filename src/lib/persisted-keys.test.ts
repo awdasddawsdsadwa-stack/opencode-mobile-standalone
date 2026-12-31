@@ -33,8 +33,6 @@ const ALLOWED_PERSISTED_KEYS = new Map<string, string>([
   ["COUNT_KEY", "store-review: launch counter"],
   ["ASKED_KEY", "store-review: already-prompted flag"],
   ["FIRST_OPEN_KEY", "analytics: first-open flag"],
-  ["CONSENT_KEY", "telemetry consent decision"],
-  ["CHATWOOT_SOURCE_KEY", "support contact id issued by Chatwoot"],
   ["STANDALONE_PREFS_KEY", "user's standalone settings (port, workDir, proxy prefs, server password)"],
 ])
 

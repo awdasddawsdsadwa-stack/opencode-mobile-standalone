@@ -14,7 +14,6 @@
       "appearance": "外观",
       "security": "安全",
       "notifications": "通知",
-      "privacy": "隐私",
       "about": "关于",
       "assistant": "助手"
     },
@@ -44,10 +43,6 @@
       "disabledNotice": "通知已在系统层面关闭。请在系统设置中启用通知以接收提醒。"
     },
     "privacy": {
-      "crashReporting": {
-        "label": "崩溃报告与使用分析",
-        "description": "分享匿名崩溃报告（Sentry）和使用分析（PostHog），帮助改进 OpenCode。您分享的诊断报告也会发送至我们的支持收件箱。不包含代码或提示词内容。"
-      },
       "privacyPolicy": {
         "label": "隐私政策",
         "description": "我们收集哪些数据及收集方式"
@@ -74,8 +69,6 @@
       "tagline": "随时随地连接您的 AI 编程助手"
     },
     "alerts": {
-      "privacyNotSavedTitle": "隐私设置未保存",
-      "privacyNotSavedMessage": "本次会话已关闭崩溃报告，但您的选择未能保存。请重试。",
       "notificationsDisabledTitle": "通知已关闭",
       "notificationsDisabledMessage": "请在设备设置中为 OpenCode 启用通知以接收提醒。"
     },
@@ -378,23 +371,6 @@
     "shareButton": "分享报告",
     "tryAgainButton": "重试"
   },
-  "telemetryConsent": {
-    "title": "帮助改进 OpenCode？",
-    "body": "分享匿名崩溃报告和使用分析，帮助我们更快地发现并修复问题。您分享的诊断报告也会发送至我们的支持收件箱。绝不包含代码、提示词或服务器地址。",
-    "bullets": {
-      "deviceInfo": "设备型号、系统版本、应用版本",
-      "stackTraces": "崩溃堆栈跟踪（不含变量值）",
-      "usageEvents": "匿名使用事件（打开应用、连接尝试、发送消息）— 发送至 PostHog EU",
-      "noCode": "您的代码、提示词或聊天消息",
-      "noServerUrls": "服务器地址或身份验证令牌"
-    },
-    "privacyLink": "阅读完整隐私政策",
-    "declineA11yLabel": "不用了，拒绝崩溃报告和使用分析",
-    "declineButton": "不用了",
-    "allowA11yLabel": "允许匿名崩溃报告和使用分析",
-    "allowButton": "允许",
-    "footnote": "您可以随时在设置 → 隐私中更改此设置。"
-  },
   "authGate": {
     "title": "OpenCode 已锁定",
     "subtitle": "请验证身份以访问您的会话",
@@ -549,10 +525,18 @@
   "update": {
     "available": "有可用更新",
     "body": "版本 {{version}} 已发布，你当前使用的是 {{current}}。",
-    "action": "去获取",
+    "action": "更新",
     "dismiss": "暂不",
     "upToDate": "已是最新",
-    "none": "没有找到新版本"
+    "none": "没有找到新版本",
+    "downloading": "正在下载 {{version}}",
+    "downloadingBody": "{{percent}}% · {{done}} / {{total}} MB，可以继续使用应用",
+    "ready": "版本 {{version}} 已就绪",
+    "readyBody": "安装时应用会关闭，AI 会停止。聊天记录会保留",
+    "install": "安装",
+    "failed": "更新未成功",
+    "failedBody": "{{reason}}",
+    "connecting": "正在连接…"
   },
   "app": {
     "menu": "打开菜单",

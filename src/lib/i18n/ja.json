@@ -14,7 +14,6 @@
       "appearance": "外観",
       "security": "セキュリティ",
       "notifications": "通知",
-      "privacy": "プライバシー",
       "about": "このアプリについて",
       "assistant": "アシスタント"
     },
@@ -44,10 +43,6 @@
       "disabledNotice": "通知がシステム設定でオフになっています。アラートを受け取るには、設定で通知をオンにしてください。"
     },
     "privacy": {
-      "crashReporting": {
-        "label": "クラッシュレポートと利用状況の分析",
-        "description": "OpenCodeの改善のため、匿名のクラッシュレポート（Sentry）と利用状況の分析（PostHog）を共有します。共有された診断レポートは、サポート窓口の受信箱にも届きます。コードやプロンプトは含まれません。"
-      },
       "privacyPolicy": {
         "label": "プライバシーポリシー",
         "description": "収集するデータとその方法"
@@ -74,8 +69,6 @@
       "tagline": "どこからでもAIコーディングアシスタントに接続"
     },
     "alerts": {
-      "privacyNotSavedTitle": "プライバシー設定を保存できませんでした",
-      "privacyNotSavedMessage": "このセッションではクラッシュレポートはオフですが、選択内容を保存できませんでした。もう一度お試しください。",
       "notificationsDisabledTitle": "通知がオフです",
       "notificationsDisabledMessage": "アラートを受け取るには、端末の設定でOpenCodeの通知をオンにしてください。"
     },
@@ -378,23 +371,6 @@
     "shareButton": "レポートを共有",
     "tryAgainButton": "もう一度試す"
   },
-  "telemetryConsent": {
-    "title": "OpenCodeの改善にご協力いただけますか？",
-    "body": "匿名のクラッシュレポートと利用状況の分析を共有していただくと、不具合をより早く見つけて修正できます。共有された診断レポートは、サポート窓口の受信箱にも届きます。コード、プロンプト、サーバーアドレスが含まれることはありません。",
-    "bullets": {
-      "deviceInfo": "端末モデル、OSバージョン、アプリのバージョン",
-      "stackTraces": "クラッシュ時のスタックトレース（変数の値は含まれません）",
-      "usageEvents": "匿名の利用イベント（アプリの起動、接続の試行、メッセージの送信）— PostHog EUに送信されます",
-      "noCode": "あなたのコード、プロンプト、チャットメッセージ",
-      "noServerUrls": "サーバーURLや認証トークン"
-    },
-    "privacyLink": "プライバシーポリシー全文を読む",
-    "declineA11yLabel": "いいえ、クラッシュレポートと分析を許可しません",
-    "declineButton": "許可しない",
-    "allowA11yLabel": "匿名のクラッシュレポートと利用状況の分析を許可します",
-    "allowButton": "許可",
-    "footnote": "この設定は、設定 → プライバシーからいつでも変更できます。"
-  },
   "authGate": {
     "title": "OpenCodeはロックされています",
     "subtitle": "セッションにアクセスするには認証してください",
@@ -549,10 +525,18 @@
   "update": {
     "available": "アップデートがあります",
     "body": "バージョン{{version}}が公開されました。現在のバージョンは{{current}}です。",
-    "action": "入手する",
+    "action": "更新",
     "dismiss": "あとで",
     "upToDate": "最新です",
-    "none": "新しいバージョンはありません"
+    "none": "新しいバージョンはありません",
+    "downloading": "{{version}} をダウンロード中",
+    "downloadingBody": "{{percent}}% · {{done}} / {{total}} MB。アプリはそのまま使えます",
+    "ready": "バージョン {{version}} の準備ができました",
+    "readyBody": "インストール中はアプリが閉じ、AIも停止します。チャットは残ります",
+    "install": "インストール",
+    "failed": "更新できませんでした",
+    "failedBody": "{{reason}}",
+    "connecting": "接続中…"
   },
   "app": {
     "menu": "メニューを開く",

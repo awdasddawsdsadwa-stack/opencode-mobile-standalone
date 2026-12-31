@@ -17,6 +17,10 @@ const unavailable = async (): Promise<never> => {
 }
 
 export default {
+  appVersion: null,
+  downloadUpdate: async () => {},
+  installUpdate: async () => {},
+  cancelUpdate: async () => {},
   getRuntimeInfo: async (): Promise<RuntimeInfo> => ({
     binaryFound: false,
     binaryPath: null,

@@ -14,9 +14,9 @@ test("integrations become providers; MCP servers are left out", () => {
   ])
 })
 
-test("connected first, then common ones; search reaches the rest", () => {
-  const list = fromV1Providers([{ id: "zeta", name: "Zeta" }, { id: "openai", name: "OpenAI" }, { id: "anthropic", name: "Anthropic" }, { id: "rare", name: "Rare" }], ["zeta"])
-  assert.deepEqual(sortProviders(list, "").map((p) => p.id), ["zeta", "anthropic", "openai"])
+test("connected first, then common ones, then everything else by name", () => {
+  const list = fromV1Providers([{ id: "zeta", name: "Zeta" }, { id: "openai", name: "OpenAI" }, { id: "anthropic", name: "Anthropic" }, { id: "rare", name: "Rare" }, { id: "abc", name: "Abc" }], ["zeta"])
+  assert.deepEqual(sortProviders(list, "").map((p) => p.id), ["zeta", "anthropic", "openai", "abc", "rare"])
   assert.deepEqual(sortProviders(list, "RAR").map((p) => p.id), ["rare"])
 })
 

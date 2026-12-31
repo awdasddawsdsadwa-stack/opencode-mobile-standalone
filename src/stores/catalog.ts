@@ -1,3 +1,5 @@
+import { AppState } from "react-native"
+import { retryDelay, settle } from "../lib/catalog-policy"
 import { ownFirst } from "../lib/local-models"
 import { create } from "zustand"
 import { useConnections } from "./connections"
@@ -80,6 +82,12 @@ export async function waitForProvider(id: string, timeoutMs = 30_000): Promise<b
   }
 }
 
+// The server the list came from: models of one don't stand in for another's.
+let listedFrom: string | null = null
+let emptySince: number | null = null
+let tries = 0
+let retry: ReturnType<typeof setTimeout> | null = null
+
 export const useCatalog = create<CatalogState>((set, get) => ({
   agents: [],
   picked: {},
@@ -97,21 +105,30 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       ? (connState.clientForDirectory(directory) ?? connState.client)
       : connState.client
     if (!client) return
+    const server = connState.activeConnection?.id ?? null
 
     const [agentResult, commandResult, providerResult] = await Promise.all([
-      client.agent.list().catch(() => [] as Agent[]),
-      client.command.list().catch(() => [] as Command[]),
+      client.agent.list().catch(() => null),
+      client.command.list().catch(() => null),
       client.provider.list().catch(() => null),
     ])
 
-    const agents = Array.isArray(agentResult) ? agentResult : []
-    const commands = Array.isArray(commandResult) ? commandResult : []
+    // The user switched servers while this one was thinking.
+    if ((useConnections.getState().activeConnection?.id ?? null) !== server) return
+    const sameServer = listedFrom === server
+    if (!sameServer) {
+      emptySince = null
+      tries = 0
+    }
+
+    const agents = Array.isArray(agentResult) ? agentResult : sameServer ? get().agents : []
+    const commands = Array.isArray(commandResult) ? commandResult : sameServer ? get().commands : []
 
     // Parse provider response: { all: [...], default: {...}, connected: [...] }
     const raw = providerResult
     const connected = new Set(Array.isArray(raw?.connected) ? raw.connected : [])
     const defaults = raw?.default || {}
-    const providers: Provider[] = Array.isArray(raw?.all)
+    const fresh: Provider[] | null = Array.isArray(raw?.all)
       ? raw.all
           .filter((p) => connected.has(p.id))
           .map((p) => ({
@@ -131,7 +148,17 @@ export const useCatalog = create<CatalogState>((set, get) => ({
               })),
           }))
           .filter((p) => p.models.length > 0)
-      : []
+      : null
+
+    if (fresh?.length || !fresh) emptySince = null
+    else emptySince ??= Date.now()
+    const { providers, settled } = settle({ fresh, kept: sameServer ? get().providers : [], emptyForMs: emptySince ? Date.now() - emptySince : 0 })
+    listedFrom = server
+    if (retry) clearTimeout(retry)
+    retry = null
+    if (settled) tries = 0
+    // In the background nobody waits for it, and coming back loads it anyway.
+    else if (AppState.currentState === "active") retry = setTimeout(() => void get().load(directory), retryDelay(tries++))
 
     // Filter out hidden agents
     const visible = agents.filter((a) => !a.hidden)
@@ -152,6 +179,7 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       existing,
       agentModel: defaultAgent?.model || null,
     })
+    const known = settled || providers.length > 0
 
     set((state) => ({
       agents: visible,
@@ -159,9 +187,9 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       providers: ownFirst(providers),
       defaults,
       agent,
-      model,
-      variant: sameModel(state.model, model) ? state.variant : null,
-      loaded: true,
+      model: known ? model : state.model,
+      variant: !known || sameModel(state.model, model) ? state.variant : null,
+      loaded: known,
     }))
   },
 

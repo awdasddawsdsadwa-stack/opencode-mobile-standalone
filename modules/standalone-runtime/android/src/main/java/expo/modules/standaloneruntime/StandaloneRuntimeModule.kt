@@ -56,7 +56,21 @@ class StandaloneRuntimeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("StandaloneRuntime")
 
-    Events("onTerminalOutput", "onTerminalExit")
+    // From Android, not from the bundled script: the two can disagree.
+    Constant("appVersion") { AppUpdate.versionName(ctx()) }
+
+    Events("onTerminalOutput", "onTerminalExit", "onUpdate")
+
+    OnCreate {
+      AppUpdate.onChange = { sendEvent("onUpdate", it.toMap()) }
+      runCatching { AppUpdate.cleanUp(ctx()) }
+    }
+
+    AsyncFunction("downloadUpdate") { url: String, version: String -> AppUpdate.download(ctx(), url, version) }
+
+    AsyncFunction("installUpdate") { AppUpdate.install(ctx()) }
+
+    AsyncFunction("cancelUpdate") { AppUpdate.cancel() }
 
     OnActivityEntersForeground { AgentAlerts.appOpen = true }
     OnActivityEntersBackground { AgentAlerts.appOpen = false }

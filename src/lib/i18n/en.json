@@ -14,7 +14,6 @@
       "appearance": "Appearance",
       "security": "Security",
       "notifications": "Notifications",
-      "privacy": "Privacy",
       "about": "About",
       "assistant": "Assistant"
     },
@@ -44,10 +43,6 @@
       "disabledNotice": "Notifications are disabled at the system level. Enable them in Settings to receive alerts."
     },
     "privacy": {
-      "crashReporting": {
-        "label": "Crash Reports & Usage Analytics",
-        "description": "Share anonymous crash reports (Sentry) and usage analytics (PostHog) to help improve OpenCode. Diagnostic reports you share are also delivered to our support inbox. No code or prompts are included."
-      },
       "privacyPolicy": {
         "label": "Privacy Policy",
         "description": "What data we collect and how"
@@ -74,8 +69,6 @@
       "tagline": "Connect to your AI coding assistant from anywhere"
     },
     "alerts": {
-      "privacyNotSavedTitle": "Privacy Setting Not Saved",
-      "privacyNotSavedMessage": "Crash reporting is off for this session, but your choice could not be saved. Please try again.",
       "notificationsDisabledTitle": "Notifications Disabled",
       "notificationsDisabledMessage": "Enable notifications for OpenCode in your device settings to receive alerts."
     },
@@ -378,23 +371,6 @@
     "shareButton": "Share Report",
     "tryAgainButton": "Try Again"
   },
-  "telemetryConsent": {
-    "title": "Help improve OpenCode?",
-    "body": "Share anonymous crash reports and usage analytics to help us find and fix bugs faster. Diagnostic reports you share are also delivered to our support inbox. No code, prompts, or server addresses are ever included.",
-    "bullets": {
-      "deviceInfo": "Device model, OS version, app version",
-      "stackTraces": "Stack traces of crashes (no variable values)",
-      "usageEvents": "Anonymous usage events (app opened, connection attempts, messages sent) — sent to PostHog EU",
-      "noCode": "Your code, prompts, or chat messages",
-      "noServerUrls": "Server URLs or authentication tokens"
-    },
-    "privacyLink": "Read our full privacy policy",
-    "declineA11yLabel": "No thanks, decline crash reporting and analytics",
-    "declineButton": "No thanks",
-    "allowA11yLabel": "Allow anonymous crash reports and usage analytics",
-    "allowButton": "Allow",
-    "footnote": "You can change this at any time in Settings → Privacy."
-  },
   "authGate": {
     "title": "OpenCode Locked",
     "subtitle": "Authenticate to access your sessions",
@@ -549,10 +525,18 @@
   "update": {
     "available": "Update available",
     "body": "Version {{version}} is out. You're on {{current}}.",
-    "action": "Get it",
+    "action": "Update",
     "dismiss": "Not now",
     "upToDate": "Up to date",
-    "none": "No newer version found"
+    "none": "No newer version found",
+    "downloading": "Downloading {{version}}",
+    "downloadingBody": "{{percent}}% · {{done}} of {{total}} MB. You can keep using the app",
+    "ready": "Version {{version}} is ready",
+    "readyBody": "Installing closes the app and stops the AI. Your chats stay",
+    "install": "Install",
+    "failed": "The update didn't work",
+    "failedBody": "{{reason}}",
+    "connecting": "Connecting…"
   },
   "app": {
     "menu": "Open menu",

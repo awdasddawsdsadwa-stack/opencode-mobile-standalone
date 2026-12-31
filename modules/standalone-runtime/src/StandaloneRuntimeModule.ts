@@ -170,6 +170,13 @@ export interface AssistantOptions {
 }
 
 interface StandaloneRuntimeNative {
+  /** The installed version, as Android knows it. */
+  readonly appVersion: string | null
+  /** Progress comes as "onUpdate" events. */
+  downloadUpdate(url: string, version: string): Promise<void>
+  /** Android asks the user first. */
+  installUpdate(): Promise<void>
+  cancelUpdate(): Promise<void>
   getRuntimeInfo(): Promise<RuntimeInfo>
   startLocalServer(
     port: number,

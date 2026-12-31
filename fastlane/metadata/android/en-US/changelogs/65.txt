@@ -1,0 +1,8 @@
+v0.5.8
+
+- Update inside the app: tap Update and it downloads and installs
+- No more "update available" when you already have the newest version
+- No more "add a provider" while the engine is still starting
+- All AI providers are listed, not only when you search
+- New app icon
+- No telemetry: the question is gone, and nothing is sent

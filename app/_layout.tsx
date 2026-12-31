@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 import { Stack, router, usePathname } from "expo-router"
 import { StatusBar } from "expo-status-bar"
 import { useColorScheme, useWindowDimensions, View, ActivityIndicator, AppState, BackHandler } from "react-native"
@@ -22,11 +22,8 @@ import { useCatalog } from "../src/stores/catalog"
 import { useSettings } from "../src/stores/settings"
 import { AuthGate } from "../src/components/AuthGate"
 import { ErrorBoundary } from "../src/components/ErrorBoundary"
-import { TelemetryConsentModal } from "../src/components/TelemetryConsentModal"
 import * as notifications from "../src/lib/notifications"
 import { addBreadcrumb, wrap } from "../src/lib/sentry"
-import { loadTelemetryConsent, setTelemetryConsent } from "../src/lib/telemetry"
-import { initAnalytics, trackAppOpened } from "../src/lib/analytics"
 import { flushPendingSignups } from "../src/lib/waitlist-queue-storage"
 import { useTheme } from "../src/stores/theme"
 import { useUi } from "../src/stores/ui"
@@ -55,9 +52,6 @@ function RootLayout() {
   const sseStarted = useRef(false)
   const notifPermissionRequested = useRef(false)
 
-  // Telemetry consent state: null = loading, 'unknown' = show modal, else decided
-  const [consentState, setConsentState] = useState<"loading" | "unknown" | "decided">("loading")
-
   useEffect(() => {
     initAuth()
     loadConnections().then(() => {
@@ -75,29 +69,6 @@ function RootLayout() {
       if (data.sessionId) router.push(`/session/${data.sessionId}`)
       else router.push("/")
     })
-
-    // Load telemetry consent — initialise Sentry only if previously granted
-    loadTelemetryConsent()
-      .then((state) => {
-        if (state === "granted") {
-          import("../src/lib/sentry").then(({ initSentry }) => {
-            initSentry()
-            addBreadcrumb({ category: "app.lifecycle", message: "app started" })
-          })
-          initAnalytics()
-          trackAppOpened()
-          setConsentState("decided")
-        } else if (state === "denied") {
-          addBreadcrumb({ category: "app.lifecycle", message: "app started (telemetry off)" })
-          setConsentState("decided")
-        } else {
-          setConsentState("unknown")
-        }
-      })
-      .catch(() => {
-        // SecureStore unavailable — show modal so user can decide
-        setConsentState("unknown")
-      })
 
     return unsubNotifications
   }, [])
@@ -167,7 +138,9 @@ function RootLayout() {
       if (sseStarted.current) useEvents.getState().reconnectNow()
       // Android may have stopped the engine while we were away. "stopped" means the user did.
       const { engine, ensureBuiltInServerRunning } = useStandalone.getState()
-      if (engine === "ready" || engine === "failed") void ensureBuiltInServerRunning()
+      const reload = () => useCatalog.getState().load(useConnections.getState().activeConnection?.directory)
+      if (engine === "ready" || engine === "failed") void ensureBuiltInServerRunning().then(reload)
+      else void reload()
     })
     return () => sub.remove()
   }, [])
@@ -204,7 +177,7 @@ function RootLayout() {
     }
   }, [client])
 
-  const isLoading = authLoading || connectionsLoading || consentState === "loading"
+  const isLoading = authLoading || connectionsLoading
 
   if (isLoading) {
     return (
@@ -307,18 +280,6 @@ function RootLayout() {
           </QueryClientProvider>
         </BottomSheetModalProvider>
       </GestureHandlerRootView>
-      {/* Telemetry consent modal — shown once on first launch */}
-      <TelemetryConsentModal
-        visible={consentState === "unknown"}
-        onAllow={async () => {
-          await setTelemetryConsent(true)
-          setConsentState("decided")
-        }}
-        onDecline={async () => {
-          await setTelemetryConsent(false)
-          setConsentState("decided")
-        }}
-      />
       </I18nextProvider>
     </ErrorBoundary>
   )

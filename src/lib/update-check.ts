@@ -41,8 +41,8 @@ import {
 
 export type { AvailableUpdate }
 
-/** Same source Sentry uses for `release`, so the two always agree. */
-export const CURRENT_VERSION = (appJson as { expo?: { version?: string } }).expo?.version ?? "unknown"
+/** Android's own answer first. A build once shipped with an old app.json inside and kept offering the update it already was. */
+export const CURRENT_VERSION = StandaloneRuntime?.appVersion ?? (appJson as { expo?: { version?: string } }).expo?.version ?? "unknown"
 
 // The upstream app has the same package name but no engine in it, so this app
 // must never be sent there.

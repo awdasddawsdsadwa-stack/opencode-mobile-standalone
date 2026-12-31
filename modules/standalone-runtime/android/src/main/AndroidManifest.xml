@@ -11,6 +11,8 @@
   <!-- Lets a workspace live in shared storage. Off until the user turns it on. -->
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!-- Updating this app from inside it. Android still asks the user every time. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
   <!-- The bar with the Stop button, shown over other apps while the assistant uses the phone. -->
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
   <queries>
@@ -90,6 +92,9 @@
         android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
         android:value="Runs the user's local coding agent server on the device" />
     </service>
+    <receiver
+      android:name="expo.modules.standaloneruntime.UpdateReceiver"
+      android:exported="false" />
     <receiver
       android:name="expo.modules.standaloneruntime.AdbPairingReceiver"
       android:exported="false" />

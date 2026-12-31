@@ -17,9 +17,10 @@ import {
   granted as notificationsGranted,
 } from "../src/lib/notifications"
 import type { Category } from "../src/lib/notifications"
-import { hasTelemetryConsent, setTelemetryConsent } from "../src/lib/telemetry"
 import { PRIVACY_POLICY_URL } from "../src/lib/links"
-import { CURRENT_VERSION, checkForUpdate, type AvailableUpdate } from "../src/lib/update-check"
+import { CURRENT_VERSION } from "../src/lib/update-check"
+import { useUpdate } from "../src/stores/update"
+import { updateText } from "../src/lib/update-text"
 import type { LocalePreference } from "../src/lib/i18n/locale-resolve"
 import { PRESET_IDS, PRESET_META, getTheme } from "../src/lib/theme"
 
@@ -48,44 +49,16 @@ export default function SettingsScreen() {
   const [languageOpen, setLanguageOpen] = useState(false)
   const { notifications, setNotification, locale, setLocale, themePreset, setThemePreset, appearance, setAppearance } = useSettings()
   const [osGranted, setOsGranted] = useState<boolean | null>(null)
-  const [telemetryUpdating, setTelemetryUpdating] = useState(false)
 
   // Settings is where a user goes to ask "what am I running?". Answer it, and if
   // a newer build exists say so here too — the banner on the sessions list is
   // dismissible, this row is not (AGE-110). Uses the same 24h-throttled check,
   // so opening Settings repeatedly costs no extra requests.
-  const [updateAvailable, setUpdateAvailable] = useState<AvailableUpdate | null>(null)
+  const update = useUpdate()
+  const updating = updateText(update, CURRENT_VERSION)
   useEffect(() => {
-    let cancelled = false
-    checkForUpdate({ ignoreDismissed: true })
-      .then((result) => {
-        if (!cancelled) setUpdateAvailable(result)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
+    void useUpdate.getState().check()
   }, [])
-
-  // Telemetry consent: hasTelemetryConsent() returns null (unknown), true, or false.
-  // We initialise local state from in-memory value; updates call setTelemetryConsent().
-  const [crashReporting, setCrashReporting] = useState<boolean>(hasTelemetryConsent() ?? false)
-
-  const handleCrashReportingToggle = useCallback(
-    async (value: boolean) => {
-      setTelemetryUpdating(true)
-      try {
-        await setTelemetryConsent(value)
-        setCrashReporting(value)
-      } catch {
-        setCrashReporting(hasTelemetryConsent() ?? false)
-        Alert.alert(t("settings.alerts.privacyNotSavedTitle"), t("settings.alerts.privacyNotSavedMessage"))
-      } finally {
-        setTelemetryUpdating(false)
-      }
-    },
-    [t],
-  )
 
   // Check OS permission state on first toggle attempt
   const handleToggle = useCallback(
@@ -212,27 +185,17 @@ export default function SettingsScreen() {
         })}
       </Section>
 
-      <Section title={t("settings.sections.privacy")}>
-        <ToggleRow
-          icon="shield-checkmark-outline"
-          title={t("settings.privacy.crashReporting.label")}
-          subtitle={t("settings.privacy.crashReporting.description")}
-          value={crashReporting}
-          onChange={(value) => void handleCrashReportingToggle(value)}
-          disabled={telemetryUpdating}
-        />
-        <Row icon="document-text-outline" title={t("settings.privacy.privacyPolicy.label")} chevron onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)} />
-      </Section>
-
       <Section title={t("settings.sections.about")}>
         <Row icon="language-outline" title={t("settings.language.label")} subtitle={localeLabels[locale]} chevron onPress={() => setLanguageOpen(true)} testID="settings-language" />
         <Row
           icon="information-circle-outline"
           title={t("settings.about.version")}
-          subtitle={updateAvailable ? `${CURRENT_VERSION} → ${updateAvailable.version}` : CURRENT_VERSION}
-          onPress={() => void (updateAvailable ? Linking.openURL(updateAvailable.url) : checkForUpdate({ force: true, ignoreDismissed: true }).then((u) => (u ? setUpdateAvailable(u) : Alert.alert(t("update.none"), CURRENT_VERSION))))}
-          chevron={!!updateAvailable}
+          subtitle={!update.available ? CURRENT_VERSION : update.phase === "idle" ? `${CURRENT_VERSION} → ${update.available.version}` : t(updating.body, updating.values)}
+          onPress={() => (update.available ? update.start() : void update.check(true).then((u) => (u ? undefined : Alert.alert(t("update.none"), CURRENT_VERSION))))}
+          right={update.available && updating.action ? <Text style={styles.link}>{t(updating.action)}</Text> : undefined}
+          testID="settings-version"
         />
+        <Row icon="document-text-outline" title={t("settings.privacy.privacyPolicy.label")} chevron onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)} />
         <Row icon="book-outline" title={t("settings.about.docs.label")} subtitle={t("settings.about.docs.description")} chevron onPress={() => void Linking.openURL("https://opencode.ai/docs")} />
       </Section>
 
@@ -255,6 +218,7 @@ export default function SettingsScreen() {
 
 const createStyles = (t: Theme) => StyleSheet.create({
   content: { padding: 16, gap: 22 },
+  link: { fontSize: 14, fontWeight: "600", color: t.interactive },
   modes: { flexDirection: "row", gap: 8, padding: 10 },
   mode: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: "transparent", alignItems: "center", justifyContent: "center" },
   modeText: { fontSize: 15, color: t.textBase },

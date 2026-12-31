@@ -503,7 +503,7 @@ class OpenCodeServerService : Service() {
     return builder
       .setContentTitle("OpenCode is running on this phone")
       .setContentText("Tap to open. Port $port, this device only.")
-      .setSmallIcon(android.R.drawable.stat_notify_sync)
+      .setSmallIcon(R.drawable.oc_app)
       .setOngoing(true)
       .setShowWhen(false)
       .build()

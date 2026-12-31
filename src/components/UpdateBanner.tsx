@@ -12,58 +12,47 @@ import { useTheme } from "../stores/theme"
  * iOS, or once dismissed — so the common case costs one hook and no pixels.
  */
 
-import { useMemo, useCallback, useEffect, useState } from "react"
-import { View, Text, TouchableOpacity, StyleSheet, Linking } from "react-native"
+import { useEffect, useMemo } from "react"
+import { View, Text, TouchableOpacity, StyleSheet } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
-import { checkForUpdate, dismissUpdate, CURRENT_VERSION, type AvailableUpdate } from "../lib/update-check"
+import { CURRENT_VERSION } from "../lib/update-check"
+import { updateText } from "../lib/update-text"
+import { useUpdate } from "../stores/update"
 
 export function UpdateBanner() {
   const theme = useTheme()
   const styles = useMemo(() => createStyles(theme), [theme])
   const { t } = useTranslation()
-  const [update, setUpdate] = useState<AvailableUpdate | null>(null)
+  const update = useUpdate()
 
   useEffect(() => {
-    let cancelled = false
-    checkForUpdate()
-      .then((result) => {
-        if (!cancelled) setUpdate(result)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
+    void useUpdate.getState().check()
   }, [])
 
-  const onDismiss = useCallback(() => {
-    if (update) void dismissUpdate(update.version)
-    setUpdate(null)
-  }, [update])
-
-  const onOpen = useCallback(() => {
-    if (!update) return
-    // Opening the release page is also an implicit "I've seen this version":
-    // do not nag about it again either.
-    void dismissUpdate(update.version)
-    void Linking.openURL(update.url)
-  }, [update])
-
-  if (!update) return null
+  if (!update.available || update.hidden) return null
+  const text = updateText(update, CURRENT_VERSION)
 
   return (
-    <View style={styles.banner} testID="update-banner">
-      <Ionicons name="arrow-up-circle" size={20} color={theme.interactive} />
+    <View style={styles.banner} testID="update-banner" accessibilityLiveRegion="polite">
+      <Ionicons name={update.phase === "failed" ? "alert-circle" : "arrow-up-circle"} size={20} color={theme.interactive} />
       <View style={styles.text}>
-        <Text style={styles.title}>{t("update.available")}</Text>
-        <Text style={styles.body} numberOfLines={1}>
-          {t("update.body", { version: update.version, current: CURRENT_VERSION })}
+        <Text style={styles.title}>{t(text.title, text.values)}</Text>
+        <Text style={styles.body} numberOfLines={2}>
+          {t(text.body, text.values)}
         </Text>
+        {update.phase === "downloading" ? (
+          <View style={styles.track}>
+            <View style={[styles.bar, { width: `${text.values.percent as number}%` }]} />
+          </View>
+        ) : null}
       </View>
-      <TouchableOpacity onPress={onOpen} accessibilityRole="button" testID="update-banner-open" hitSlop={8}>
-        <Text style={styles.action}>{t("update.action")}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity onPress={onDismiss} accessibilityRole="button" accessibilityLabel={t("update.dismiss")} testID="update-banner-dismiss" hitSlop={8}>
+      {text.action ? (
+        <TouchableOpacity onPress={update.start} accessibilityRole="button" testID="update-banner-open" hitSlop={8}>
+          <Text style={styles.action}>{t(text.action)}</Text>
+        </TouchableOpacity>
+      ) : null}
+      <TouchableOpacity onPress={update.dismiss} accessibilityRole="button" accessibilityLabel={t("update.dismiss")} testID="update-banner-dismiss" hitSlop={8}>
         <Ionicons name="close" size={18} color={theme.textWeak} />
       </TouchableOpacity>
     </View>
@@ -86,6 +75,18 @@ title: {
     fontSize: 14,
     fontWeight: "600",
     color: t.interactive,
+  },
+track: {
+    height: 4,
+    borderRadius: 2,
+    marginTop: 6,
+    overflow: "hidden",
+    backgroundColor: t.borderWeaker,
+  },
+bar: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: t.interactive,
   },
 body: {
     fontSize: 12,
