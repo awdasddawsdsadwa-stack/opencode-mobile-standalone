@@ -1,0 +1,5 @@
+v0.5.7
+
+- Models from your PC are at the top of the model list, and show up on slow phones too
+- Opening the model list refreshes it
+- Models that run on the phone itself get more time to answer

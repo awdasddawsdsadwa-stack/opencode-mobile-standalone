@@ -31,11 +31,24 @@ export function cleanAddress(text: string): string | null {
 }
 
 export function providerID(server: Pick<LocalServer, "kind" | "address">): string {
+  if (isThisPhone(server.address)) return "pc-phone"
   if (server.kind === "ollama") return "pc-ollama"
   return server.address.endsWith(`:${LM_STUDIO_PORT}`) ? "pc-lmstudio" : "pc-models"
 }
 
+/** A model server in another app here, such as Termux. */
+export function isThisPhone(address: string): boolean {
+  return /^https?:\/\/(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:|$)/i.test(address)
+}
+
+/** The user's own computers first: they are few, and were added on purpose. */
+export function ownFirst<T extends { id: string }>(providers: readonly T[]): T[] {
+  const own = (p: T) => p.id.startsWith("pc-")
+  return [...providers.filter(own), ...providers.filter((p) => !own(p))]
+}
+
 export function providerName(id: string): string {
+  if (id === "pc-phone") return "On this phone"
   return id === "pc-ollama" ? "Ollama on my PC" : id === "pc-lmstudio" ? "LM Studio on my PC" : "Models on my PC"
 }
 
@@ -59,12 +72,12 @@ export async function readServer(address: string, get: Get): Promise<LocalServer
     )
     return { kind: "other", address, models }
   }
-  const list = (await get(`${address}/v1/models`)) as { data?: Array<{ id?: string }> } | null
+  const list = (await get(`${address}/v1/models`)) as { data?: Array<{ id?: string; meta?: { n_ctx?: number } }> } | null
   if (!Array.isArray(list?.data)) throw new Error("Something answers there, but it isn't Ollama or LM Studio.")
   return {
     kind: "other",
     address,
-    models: list.data.flatMap((m) => (m.id && !/embed/i.test(m.id) ? [{ id: m.id, tools: null, sees: /vl\b|vision|llava/i.test(m.id), context: CONTEXT }] : [])),
+    models: list.data.flatMap((m) => (m.id && !/embed/i.test(m.id) ? [{ id: m.id, tools: null, sees: /vl\b|vision|llava/i.test(m.id), context: Math.min(m.meta?.n_ctx ?? CONTEXT, CONTEXT) }] : [])),
   }
 }
 

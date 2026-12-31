@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { addressesOf, cleanAddress, loadedContext, providerConfig, providerID, readServer, runningContext } from "./local-models.ts"
+import { addressesOf, cleanAddress, ownFirst, loadedContext, providerConfig, providerID, readServer, runningContext } from "./local-models.ts"
 
 test("addresses are understood the way people type them", () => {
   for (const typed of ["192.168.1.20", "192.168.1.20:11434", " http://192.168.1.20:11434/ ", "http://192.168.1.20:11434/v1"]) assert.equal(cleanAddress(typed), "http://192.168.1.20:11434", typed)
@@ -64,4 +64,17 @@ test("saved servers are places to look, and the real context is read", async () 
   assert.equal(await loadedContext("http://pc", "a", get), 4096)
   assert.equal(await loadedContext("http://pc", "b", get), null)
   assert.equal(calls[0], "http://pc/api/generate")
+})
+
+test("a model on this phone is named so, with the context llama-server gives it", async () => {
+  const server = await readServer("http://127.0.0.1:8080", async (url) => {
+    if (!url.endsWith("/v1/models")) throw new Error("404")
+    return { data: [{ id: "dory", meta: { n_ctx: 12288 } }] }
+  })
+  assert.equal(server.models[0].context, 12288)
+  assert.equal(providerID(server), "pc-phone")
+})
+
+test("the user's own models come first in the list", () => {
+  assert.deepEqual(ownFirst([{ id: "opencode" }, { id: "pc-ollama" }, { id: "openai" }]).map((p) => p.id), ["pc-ollama", "opencode", "openai"])
 })
