@@ -3,6 +3,7 @@
 #   libmuslld.so  musl's program loader (MIT), with musl-android.patch
 #   libbash.so    GNU bash (GPL-3.0-or-later), unmodified, linked with that musl
 #   libptyrun.so  ptyrun.c, gives a program a terminal
+#   libstaticld.so staticld.c, starts Codex
 # Needs a cross compiler: apt install gcc-aarch64-linux-gnu bison make patch curl
 # usage: build.sh WORKDIR [arm64-v8a|x86_64] [OUTDIR]
 set -eu
@@ -38,9 +39,21 @@ make -j"$jobs" install >> "$b/log" 2>&1
 $host-strip -o "$out/libmuslld.so" "$b/root/lib/libc.so"
 
 export REALGCC=$host-gcc
-cc="$b/root/bin/musl-gcc -static -Os -Wl,-z,max-page-size=16384"
-$cc -Wall -o "$b/ptyrun" "$here/ptyrun.c"
+# Loadable anywhere, so they never lie low in memory: staticld.c takes calls from there for its program's own.
+cat > "$b/cc" <<EOF
+#!/bin/sh
+case " \$* " in *" -c "*|*" -E "*|*" -S "*) exec "$b/root/bin/musl-gcc" -fPIE "\$@" ;; esac
+exec "$b/root/bin/musl-gcc" -fPIE -static -nostartfiles "$b/root/lib/rcrt1.o" "$b/root/lib/crti.o" "\$@" "$b/root/lib/crtn.o" \\
+  -Wl,-pie,--no-dynamic-linker,-z,text,-z,max-page-size=16384
+EOF
+chmod +x "$b/cc"; cc=$b/cc
+$cc -Os -Wall -o "$b/ptyrun" "$here/ptyrun.c"
 $host-strip -o "$out/libptyrun.so" "$b/ptyrun"
+
+freestanding="-Os -Wall -ffreestanding -fPIE -fno-stack-protector -fno-asynchronous-unwind-tables -fno-tree-loop-distribute-patterns"
+[ $arch = x86_64 ] && freestanding="$freestanding -mno-red-zone"
+$host-gcc $freestanding -nostdlib -static-pie -Wl,-z,max-page-size=16384,-z,noexecstack -o "$b/staticld" "$here/staticld.c"
+$host-strip -o "$out/libstaticld.so" "$b/staticld"
 
 cd "$b/bash-5.2.37"
 # The answers configure can't find out without running a program for the phone.
@@ -49,5 +62,5 @@ CC="$cc" CC_FOR_BUILD=gcc CFLAGS="-Os -std=gnu89 -w" ./configure --host=$arch-li
   bash_cv_sys_named_pipes=present bash_cv_printf_a_format=yes bash_cv_wcontinued_broken=no bash_cv_getenv_redef=yes >> "$b/log" 2>&1
 make -j"$jobs" bash >> "$b/log" 2>&1
 $host-strip -o "$out/libbash.so" bash
-chmod 755 "$out"/libmuslld.so "$out"/libbash.so "$out"/libptyrun.so
+chmod 755 "$out"/libmuslld.so "$out"/libbash.so "$out"/libptyrun.so "$out"/libstaticld.so
 ls -l "$out"

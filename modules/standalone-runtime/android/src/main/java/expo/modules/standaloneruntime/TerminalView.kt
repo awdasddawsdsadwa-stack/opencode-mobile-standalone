@@ -20,9 +20,13 @@ import expo.modules.kotlin.views.ExpoView
 /** The place on a screen where the [Terminal] shows. */
 @SuppressLint("ViewConstructor")
 class TerminalView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  /** Whose terminal it is. */
+  var program = ""
+    set(value) { field = value; if (isAttachedToWindow) Terminal.showIn(this, value) }
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    Terminal.showIn(this)
+    if (program.isNotEmpty()) Terminal.showIn(this, program)
   }
 
   override fun onDetachedFromWindow() {
@@ -32,9 +36,10 @@ class TerminalView(context: Context, appContext: AppContext) : ExpoView(context,
 }
 
 /**
- * Draws the terminal Claude Code runs in, with xterm.js from this app's own
+ * Draws the terminal of a [HostedProgram], with xterm.js from this app's own
  * files. There is one, and it lives on while another screen is open, so it
- * always has the whole picture. Use it on the main thread.
+ * always has the whole picture of the program it showed last. Use it on the
+ * main thread.
  */
 @SuppressLint("StaticFieldLeak", "SetJavaScriptEnabled")
 object Terminal {
@@ -44,8 +49,18 @@ object Terminal {
   private var place: ViewGroup? = null
   private var colors = "{}"
 
-  fun showIn(view: ViewGroup) {
+  @Volatile private var program: HostedProgram = ClaudeCode
+  @Volatile private var size: Pair<Int, Int>? = null
+
+  fun showIn(view: ViewGroup, id: String) {
     place = view
+    val next = HostedProgram.of(id)
+    if (next !== program) {
+      program.screenGone()
+      program = next
+      size?.let { (rows, cols) -> next.resize(rows, cols) }
+      if (ready) next.screenReady()
+    }
     put(web ?: create(view.context.applicationContext))
   }
 
@@ -103,7 +118,7 @@ object Terminal {
           if (web === view) {
             web = null
             ready = false
-            ClaudeCode.screenGone()
+            program.screenGone()
             recover(app)
           }
           return true
@@ -143,17 +158,20 @@ object Terminal {
         if (web !== page) return@post
         ready = true
         page.evaluateJavascript("colors($colors)", null)
-        ClaudeCode.screenReady()
+        program.screenReady()
       }
     }
 
     @JavascriptInterface
-    fun input(data: String) = ClaudeCode.keys(data)
+    fun input(data: String) = program.keys(data)
 
     @JavascriptInterface
-    fun size(rows: Int, cols: Int) = ClaudeCode.resize(rows, cols)
+    fun size(rows: Int, cols: Int) {
+      size = rows to cols
+      program.resize(rows, cols)
+    }
 
     @JavascriptInterface
-    fun open(url: String) = ClaudeCode.open(app, url)
+    fun open(url: String) = program.open(app, url)
   }
 }

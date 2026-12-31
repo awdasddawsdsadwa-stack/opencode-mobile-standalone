@@ -169,7 +169,16 @@ export interface AssistantOptions {
   skipAnimations?: boolean
 }
 
-export interface ClaudeCodeState {
+/** Another maker's assistant that runs in a terminal of its own. */
+export type ProgramId = "claude-code" | "codex"
+
+export interface CodexPicture {
+  path: string
+  time: number
+  size: number
+}
+
+export interface ProgramState {
   /** "none" is not downloaded yet, "unsupported" is a build without its helpers. */
   phase: "unsupported" | "none" | "downloading" | "unpacking" | "ready" | "failed"
   done: number
@@ -182,21 +191,25 @@ export interface ClaudeCodeState {
 }
 
 interface StandaloneRuntimeNative {
-  /** Claude Code in a terminal of its own. Changes come as "onClaudeCode" events. */
-  getClaudeCode(): Promise<ClaudeCodeState>
+  /** Changes come as "onProgram" events, which also have the id. */
+  getProgram(id: ProgramId): Promise<ProgramState>
   /** Also gets a newer version. */
-  installClaudeCode(): Promise<void>
-  cancelClaudeCode(): Promise<void>
+  installProgram(id: ProgramId): Promise<void>
+  cancelProgram(id: ProgramId): Promise<void>
   /** Also its sign-in, chats and settings when everything is true. */
-  removeClaudeCode(everything: boolean): Promise<void>
-  startClaudeCode(workDir: string, resume: boolean): Promise<void>
-  closeClaudeCode(): Promise<void>
+  removeProgram(id: ProgramId, everything: boolean): Promise<void>
+  startProgram(id: ProgramId, workDir: string, resume: boolean): Promise<void>
+  closeProgram(id: ProgramId): Promise<void>
   /** Text and then Enter. */
-  sendClaudeCode(text: string): Promise<void>
+  sendProgram(id: ProgramId, text: string): Promise<void>
   /** Exactly these keys. */
-  keyClaudeCode(keys: string): Promise<void>
-  /** What its terminal shows, as text. */
-  readClaudeCode(): Promise<string>
+  keyProgram(id: ProgramId, keys: string): Promise<void>
+  /** What the terminal shows, as text. */
+  readTerminal(): Promise<string>
+  /** The pictures Codex made, newest first. */
+  codexPictures(): Promise<CodexPicture[]>
+  /** Copies one of them to the phone's gallery. */
+  saveCodexPicture(path: string): Promise<void>
   /** The installed version, as Android knows it. */
   readonly appVersion: string | null
   /** Progress comes as "onUpdate" events. */

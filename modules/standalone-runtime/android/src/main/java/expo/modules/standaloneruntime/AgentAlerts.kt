@@ -53,11 +53,11 @@ class AgentAlerts : Service() {
     /** Runs off the main thread: it asks the engine for the chat's title and reply. */
     private fun show(app: Context, a: Alert) {
       val config = AssistantConfig.read(app)
-      if (a.session == AgentEnvironment.CLAUDE_SESSION) {
+      HostedProgram.all.find { it.id == a.session }?.let { program ->
         if (config.optJSONObject("alerts")?.optBoolean(a.kind, true) == false || onScreen()) return
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val heading = when (a.kind) { "completed" -> "Finished"; "questions" -> "Question"; "permissions" -> "Needs your OK"; else -> "Something went wrong" }
-        return notify(app, a.session, "$heading · Claude Code", a.text.ifBlank { "Open the app to see it" }, "claude-code")
+        return notify(app, a.session, "$heading · ${program.title}", a.text.ifBlank { "Open the app to see it" }, program.id)
       }
       val client = AssistantClient("http://127.0.0.1:${config.optInt("port", 4096)}", config.optString("password"), a.directory)
       if (a.kind == "permissions" && config.optBoolean("skipApprovals") && a.request.isNotEmpty() && client.ready()) {

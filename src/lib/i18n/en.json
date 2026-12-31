@@ -687,14 +687,9 @@
     "overlayWhy": "For the bar with Stop and the chat. Find OpenCode in the list and switch it on",
     "done": "Done"
   },
-  "claudeCode": {
-    "intro": "Anthropic's own coding assistant, running on this phone in a terminal.",
-    "account": "You sign in inside it with your own Claude plan or API account. This app never sees your sign-in.",
-    "shares": "It can use the same folders, MCP servers, phone access and phone control as your other chats. What it does without asking is up to its own permission mode; phone control always follows this app's setting.",
-    "size": "The download is about 165 MB and takes about 340 MB on the phone. Use Wi-Fi.",
-    "terms": "Claude Code is made by Anthropic and covered by Anthropic's terms. This app isn't made or endorsed by Anthropic.",
-    "readTerms": "Read Anthropic's terms",
-    "download": "Download Claude Code",
+  "program": {
+    "size": "The download is about {{download}} MB and takes about {{space}} MB on the phone. Use Wi-Fi.",
+    "download": "Download {{name}}",
     "downloading": "Downloading… {{percent}}%",
     "connecting": "Connecting…",
     "unpacking": "Unpacking…",
@@ -702,8 +697,8 @@
     "start": "Start",
     "startHint": "Works in {{folder}}",
     "resume": "Continue last chat",
-    "ended": "Claude Code ended.",
-    "endedCode": "Claude Code ended with an error ({{code}}). The reason is usually in the last lines above.",
+    "ended": "{{name}} ended.",
+    "endedCode": "{{name}} ended with an error ({{code}}). The reason is usually in the last lines above.",
     "message": "Message",
     "send": "Send",
     "more": "More",
@@ -714,11 +709,30 @@
     "close": "Close it",
     "update": "Get the newest version",
     "updateHint": "Version {{version}}",
-    "remove": "Remove Claude Code",
-    "removeTitle": "Remove Claude Code?",
-    "removeMessage": "Frees about 340 MB. You can keep its sign-in and chats for later.",
+    "remove": "Remove {{name}}",
+    "removeTitle": "Remove {{name}}?",
+    "removeMessage": "Frees about {{space}} MB. You can keep its sign-in and chats for later.",
     "removeKeep": "Remove, keep sign-in",
     "removeAll": "Remove everything",
     "empty": "Nothing to copy yet"
+  },
+  "claudeCode": {
+    "intro": "Anthropic's own coding assistant, running on this phone in a terminal.",
+    "account": "You sign in inside it with your own Claude plan or API account. This app never sees your sign-in.",
+    "shares": "It can use the same folders, MCP servers, phone access and phone control as your other chats. What it does without asking is up to its own permission mode; phone control always follows this app's setting.",
+    "terms": "Claude Code is made by Anthropic and covered by Anthropic's terms. This app isn't made or endorsed by Anthropic.",
+    "readTerms": "Read Anthropic's terms"
+  },
+  "codex": {
+    "intro": "OpenAI's own coding assistant, running on this phone in a terminal. It can also make pictures.",
+    "account": "You sign in inside it with your own ChatGPT plan or API key. This app never sees your sign-in. Making pictures needs a paid ChatGPT plan and uses up its limits faster.",
+    "shares": "It can use the same folders, MCP servers, phone access and phone control as your other chats. Inside this app it runs commands and changes files without asking; type /permissions in it to change that. Phone control always follows this app's setting.",
+    "terms": "Codex is made by OpenAI and is open source (Apache-2.0). OpenAI's terms cover your account. This app isn't made or endorsed by OpenAI.",
+    "readTerms": "Read OpenAI's terms",
+    "pictures": "Pictures",
+    "picture": "Picture made by Codex",
+    "noPictures": "No pictures yet. Ask Codex to make one.",
+    "save": "Save to gallery",
+    "saved": "Saved. It's in your gallery, in the album Codex."
   }
 }

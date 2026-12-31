@@ -14,7 +14,8 @@ import { useSessions } from "../../stores/sessions"
 import { useStandalone } from "../../stores/standalone"
 import { useTheme } from "../../stores/theme"
 import { useUi } from "../../stores/ui"
-import { useClaudeCode } from "../../stores/claude-code"
+import { PROGRAMS, usePrograms } from "../../stores/programs"
+import type { ProgramId } from "../../../modules/standalone-runtime"
 import { BottomCard, Button, Field, IconButton, Row, StatusDot, type IconName } from "../ui"
 
 function rowKeyExtractor(row: SidebarRow): string {
@@ -53,7 +54,7 @@ export function Sidebar() {
 
   const rows = useMemo(() => sidebarRows(sessions, query), [sessions, query])
 
-  const go = (path: "/files" | "/terminal" | "/settings" | "/claude-code") => {
+  const go = (path: "/files" | "/terminal" | "/settings" | `/${ProgramId}`) => {
     close()
     if (pathname !== path) router.push(path)
   }
@@ -153,7 +154,7 @@ export function Sidebar() {
         <IconButton icon="close" label={t("common.close")} onPress={close} />
       </View>
 
-      <ModeSwitch claude={pathname === "/claude-code"} onOpenCode={newChat} onClaudeCode={() => go("/claude-code")} />
+      <ModeSwitch pathname={pathname} onOpenCode={newChat} onProgram={(id) => go(`/${id}`)} />
 
       <NavRow icon="create-outline" title={t("app.newChat")} onPress={newChat} testID="new-session-fab" strong />
       <NavRow icon="folder-outline" title={t("app.files")} onPress={() => go("/files")} testID="nav-files" />
@@ -218,21 +219,23 @@ export function Sidebar() {
   )
 }
 
-/** Which of the two programs to work with. Each keeps its own chats; folders and phone tools are the same. */
-function ModeSwitch({ claude, onOpenCode, onClaudeCode }: { claude: boolean; onOpenCode: () => void; onClaudeCode: () => void }) {
+/** Which of the programs to work with. Each keeps its own chats; folders and phone tools are the same. */
+function ModeSwitch({ pathname, onOpenCode, onProgram }: { pathname: string; onOpenCode: () => void; onProgram: (id: ProgramId) => void }) {
   const theme = useTheme()
   const styles = useMemo(() => createStyles(theme), [theme])
-  const supported = useClaudeCode((s) => s.phase !== "unsupported")
-  if (!supported) return null
+  const all = usePrograms()
+  const programs = PROGRAMS.filter((p) => all[p.id].phase !== "unsupported")
+  if (!programs.length) return null
+  const current = programs.find((p) => pathname === `/${p.id}`)
   const option = (title: string, selected: boolean, onPress: () => void, testID: string) => (
-    <Pressable onPress={selected ? close : onPress} accessibilityRole="tab" accessibilityState={{ selected }} testID={testID} style={[styles.mode, selected && styles.modeSelected]}>
+    <Pressable key={testID} onPress={selected ? close : onPress} accessibilityRole="tab" accessibilityState={{ selected }} testID={testID} style={[styles.mode, selected && styles.modeSelected]}>
       <Text style={[styles.modeText, selected && styles.modeTextSelected]}>{title}</Text>
     </Pressable>
   )
   return (
     <View style={styles.modes} accessibilityRole="tablist">
-      {option("OpenCode", !claude, onOpenCode, "mode-opencode")}
-      {option("Claude Code", claude, onClaudeCode, "mode-claude-code")}
+      {option("OpenCode", !current, onOpenCode, "mode-opencode")}
+      {programs.map((p) => option(p.title, p === current, () => onProgram(p.id), `mode-${p.id}`))}
     </View>
   )
 }

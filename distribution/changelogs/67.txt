@@ -1,0 +1,5 @@
+v0.6.0
+
+- New: switch between OpenCode, Claude Code and Codex from the menu. Each is downloaded from its maker, and you sign in with your own account
+- Codex can make pictures (needs a paid ChatGPT plan). See and save them under Pictures
+- Both can use the same folders, MCP servers, phone access and phone control

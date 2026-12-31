@@ -20,6 +20,14 @@ object NpmPackage {
     return Release(root.getString("version"), url, sum.removePrefix("sha512-"))
   }
 
+  /** The version of [name] that goes with this one: some packages keep their programs for each system apart. */
+  fun variant(json: String, name: String): String {
+    val wanted = JSONObject(json).optJSONObject("optionalDependencies")?.optString(name).orEmpty()
+    val version = wanted.substringAfterLast('@')
+    if (!version.matches(Regex("[0-9A-Za-z.-]+"))) throw IOException("there is no version for this phone")
+    return version
+  }
+
   fun sha512(file: File): String {
     val digest = MessageDigest.getInstance("SHA-512")
     file.inputStream().use { input ->
@@ -46,8 +54,8 @@ object NpmPackage {
     return out.toString()
   }
 
-  /** Unpack every file, unchanged, into [into]. [progress] gets the bytes written and returns false to stop. */
-  fun unpack(archive: InputStream, into: File, progress: (Long) -> Boolean): Boolean {
+  /** Unpack the files, unchanged, into [into], each where [place] says. [progress] gets the bytes written and returns false to stop. */
+  fun unpack(archive: InputStream, into: File, place: (String) -> String? = { it }, progress: (Long) -> Boolean): Boolean {
     var written = 0L
     GZIPInputStream(archive, 256 * 1024).use { input ->
       val header = ByteArray(512)
@@ -60,7 +68,7 @@ object NpmPackage {
         val size = text(header, 124, 12).trim().ifEmpty { "0" }.toLong(8)
         val type = header[156].toInt().toChar()
         val path = (if (prefix.isEmpty()) name else "$prefix/$name").substringAfter('/')
-        val target = if ((type == '0' || type == '\u0000') && path.isNotEmpty()) File(into, path) else null
+        val target = if ((type == '0' || type == '\u0000') && path.isNotEmpty()) place(path)?.let { File(into, it) } else null
         if (target != null && !target.canonicalPath.startsWith(into.canonicalPath + File.separator)) throw IOException("the package is damaged")
         target?.parentFile?.mkdirs()
         val out = target?.outputStream()

@@ -81,14 +81,14 @@ class BridgeServer(
       "/mcp", "/phone" -> {
         // GET would open a server-to-client stream, which these tools never use.
         val server = if (req.path == "/phone") phone else tools
-        val (status, body) = if (req.method == "POST") control.seeing(req.headers[AgentEnvironment.SEES_HEADER.lowercase()] == "1") { server.handle(req.body) } else 405 to ""
+        val (status, body) = if (req.method == "POST") control.calledBy(req.headers[AgentEnvironment.PROGRAM_HEADER.lowercase()], req.headers[AgentEnvironment.SEES_HEADER.lowercase()] == "1") { server.handle(req.body) } else 405 to ""
         BridgeHttp.write(out, status, "application/json", body)
       }
       AgentEnvironment.CLAUDE_EVENTS -> {
         // Answered first: Claude Code waits for it.
         BridgeHttp.write(out, 200, "application/json", "{}")
         val event = runCatching { JSONObject(req.body) }.getOrNull() ?: return@use
-        if (AgentEnvironment.claudeEnded(event)) control.claudeFinished()
+        if (AgentEnvironment.claudeEnded(event)) control.finished("claude-code")
         AgentEnvironment.claudeAlert(event)?.let(onAlert)
       }
       "/status" -> BridgeHttp.write(out, 200, "application/json", JSONObject(info()).toString())
@@ -124,6 +124,7 @@ class BridgeServer(
       "stop" -> { control.stop(); thinking?.ended() }
       "resume" -> control.resume()
       "finish" -> { control.finish(); thinking?.ended() }
+      "finished" -> control.finished(c.optString("program"))
       "pause" -> control.pause()
       "unpause" -> control.unpause()
     }

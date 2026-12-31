@@ -1,4 +1,0 @@
-v0.5.9 (test version)
-
-- New: switch between OpenCode and Claude Code from the menu. Claude Code is downloaded from Anthropic, and you sign in with your own account
-- It can use the same folders, MCP servers, phone access and phone control

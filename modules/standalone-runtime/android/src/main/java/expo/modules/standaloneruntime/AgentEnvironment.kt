@@ -153,10 +153,10 @@ object AgentEnvironment {
     script = "sh script.sh",
   )
 
-  /** The same for Claude Code, which brings its own shell. */
-  fun claudeInstructions(p: Paths): String = describe(
+  /** The same for a [HostedProgram], which gets a shell of its own. */
+  fun hostedInstructions(title: String, p: Paths): String = describe(
     p,
-    engine = "Claude Code runs natively here",
+    engine = "$title runs natively here",
     calling = "",
     shell = "The shell is bash 5.2, but the commands are Android's `toybox`, not GNU tools. Avoid GNU-only flags. There is no `/tmp`: use `\$TMPDIR`.",
     script = "bash script.sh",
@@ -360,7 +360,7 @@ alias ll='ls -la'
         val url = entry.optString("url").ifEmpty { null } ?: continue
         val headers = variables(entry.optJSONObject("headers"))
         // It can see pictures. The eyesight test is for models nobody knows.
-        if (name == PHONE_MCP_NAME) headers.put(SEES_HEADER, "1")
+        if (name == PHONE_MCP_NAME) headers.put(SEES_HEADER, "1").put(PROGRAM_HEADER, "claude-code")
         out.put(id, JSONObject().put("type", "http").put("url", url).put("headers", headers))
       } else {
         val command = entry.optJSONArray("command")?.takeIf { it.length() > 0 } ?: continue
@@ -372,8 +372,6 @@ alias ll='ls -la'
   }
 
   const val CLAUDE_EVENTS = "/claude-events"
-  /** Stands in for a chat's id in notifications about Claude Code. */
-  const val CLAUDE_SESSION = "claude-code"
 
   /** Extra settings for Claude Code: it tells this app when it is done or needs the user. */
   fun claudeSettings(port: Int, token: String): JSONObject {
@@ -387,7 +385,7 @@ alias ll='ls -la'
   fun claudeEnded(event: JSONObject) = event.optString("hook_event_name") in listOf("Stop", "StopFailure", "Interrupt")
 
   fun claudeAlert(event: JSONObject): Alert? {
-    fun alert(kind: String, text: String) = Alert(kind, CLAUDE_SESSION, text.replace(Regex("\\s+"), " ").trim().take(300), "")
+    fun alert(kind: String, text: String) = programAlert(kind, "claude-code", text)
     return when (event.optString("hook_event_name")) {
       "Stop" -> alert("completed", AssistantClient.speakable(event.optString("last_assistant_message")))
       "StopFailure" -> alert("errors", event.optString("last_assistant_message"))
@@ -400,7 +398,94 @@ alias ll='ls -la'
     }
   }
 
+  /** The program's id stands in for a chat's. */
+  private fun programAlert(kind: String, program: String, text: String) = Alert(kind, program, text.replace(Regex("\\s+"), " ").trim().take(300), "")
+
   const val SEES_HEADER = "X-Model-Sees"
+  const val PROGRAM_HEADER = "X-Program"
+
+  const val CODEX_PICTURES = """## Pictures
+The pictures you make are kept in this app, and the user sees them under Pictures at the top of this page. Your terminal can't show them. If they belong to the project, or the user wants them as files, also copy them there."""
+
+  /**
+   * Settings for Codex, as "name=value" with the value in TOML, on top of the
+   * user's own. Its sandbox needs parts of Linux that Android keeps from apps;
+   * Android's own keeps it inside this app. Keys go in the environment, see
+   * [codexKeys]: other programs may see the command.
+   */
+  fun codexSettings(configText: String?, instructions: String): List<String> = listOf(
+    "sandbox_mode=" + toml("danger-full-access"),
+    "approval_policy=" + toml("on-request"),
+    // This app has an update button instead.
+    "check_for_update_on_startup=false",
+    "tui.notifications=true",
+    "tui.notification_method=" + toml("osc9"),
+    "tui.notification_condition=" + toml("always"),
+    "developer_instructions=" + toml(instructions),
+  ) + codexServers(configText).map { (id, server) -> "mcp_servers.$id={" + server.settings.joinToString(", ") { (k, v) -> "$k = $v" } + "}" }
+
+  fun codexKeys(configText: String?): Map<String, String> = codexServers(configText).values.fold(emptyMap()) { all, s -> all + s.keys }
+
+  private class CodexServer(val settings: List<Pair<String, String>>, val keys: Map<String, String>)
+
+  private fun codexServers(configText: String?): Map<String, CodexServer> {
+    val mcp = runCatching { JSONObject(configText ?: "{}") }.getOrNull()?.optJSONObject("mcp") ?: return emptyMap()
+    val out = linkedMapOf<String, CodexServer>()
+    for (name in mcp.keys()) {
+      val entry = mcp.optJSONObject(name) ?: continue
+      if (!entry.optBoolean("enabled", true)) continue
+      val id = name.replace(Regex("[^A-Za-z0-9_-]"), "_")
+      fun known(from: JSONObject?) = from?.keys()?.asSequence().orEmpty()
+        .associateWith { Regex("""\{env:(\w+)\}""").replace(from!!.optString(it)) { m -> Regex.escapeReplacement(System.getenv(m.groupValues[1]).orEmpty()) } }
+      val keys = linkedMapOf<String, String>()
+      val settings = mutableListOf<Pair<String, String>>()
+      if (entry.optString("type", "remote") == "remote") {
+        settings += "url" to toml(entry.optString("url").ifEmpty { null } ?: continue)
+        val headers = known(entry.optJSONObject("headers")).toList()
+        if (headers.isNotEmpty()) settings += "env_http_headers" to table(headers.mapIndexed { i, (header, value) ->
+          val variable = "MCP_${id.uppercase().replace('-', '_')}_${i}_TOKEN"
+          keys[variable] = value
+          header to variable
+        })
+        // It can see pictures, and these tools ask the user by themselves.
+        if (name == PHONE_MCP_NAME) {
+          settings += "http_headers" to table(listOf(SEES_HEADER to "1", PROGRAM_HEADER to "codex"))
+          settings += "default_tools_approval_mode" to toml("approve")
+        }
+      } else {
+        val command = entry.optJSONArray("command")?.takeIf { it.length() > 0 } ?: continue
+        settings += "command" to toml(command.getString(0))
+        settings += "args" to (1 until command.length()).joinToString(", ", "[", "]") { toml(command.get(it).toString()) }
+        val env = known(entry.optJSONObject("environment")).toList()
+        if (env.isNotEmpty()) settings += "env" to table(env)
+      }
+      settings += "tool_timeout_sec" to (TOOL_TIMEOUT_MS / 1000).toString()
+      out[id] = CodexServer(settings, keys)
+    }
+    return out
+  }
+
+  private fun table(of: List<Pair<String, String>>) = of.joinToString(", ", "{", "}") { (k, v) -> toml(k) + " = " + toml(v) }
+
+  /** A TOML string. JSON's would also escape the slash, which TOML doesn't know. */
+  fun toml(text: String): String {
+    val out = StringBuilder("\"")
+    for (c in text) when {
+      c == '"' || c == '\\' -> out.append('\\').append(c)
+      c == '\n' -> out.append("\\n")
+      c == '\t' -> out.append("\\t")
+      c < ' ' || c == '\u007f' -> out.append("\\u%04x".format(c.code))
+      else -> out.append(c)
+    }
+    return out.append('"').toString()
+  }
+
+  /** What Codex tells its terminal. Anything but a request is the answer it finished with. */
+  fun codexAlert(text: String): Alert = when {
+    text.startsWith("Approval requested") || text.startsWith("Codex wants to edit ") -> programAlert("permissions", "codex", text)
+    text.startsWith("Plan mode prompt: ") || text.startsWith("Question: ") -> programAlert("questions", "codex", text.substringAfter(": "))
+    else -> programAlert("completed", "codex", AssistantClient.speakable(text))
+  }
 
   /** opencode writes {env:NAME} where Claude Code writes ${'$'}{NAME}. */
   private fun variables(from: JSONObject?): JSONObject {

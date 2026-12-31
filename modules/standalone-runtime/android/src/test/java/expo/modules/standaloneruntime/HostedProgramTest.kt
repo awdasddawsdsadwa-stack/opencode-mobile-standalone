@@ -15,7 +15,7 @@ import java.io.File
 import java.io.IOException
 import java.util.zip.GZIPOutputStream
 
-class ClaudeCodeTest {
+class HostedProgramTest {
   @get:Rule val folder = TemporaryFolder()
 
   private fun tar(vararg files: Pair<String, ByteArray>, cut: Int = 0): ByteArray {
@@ -38,7 +38,7 @@ class ClaudeCodeTest {
   @Test fun `unpacks files without changing them`() {
     val program = ByteArray(700_001) { (it * 31).toByte() }
     val into = folder.newFolder()
-    assertTrue(NpmPackage.unpack(tar("package/claude" to program, "package/docs/README.md" to "hi".toByteArray(), "package/empty" to ByteArray(0)).inputStream(), into) { true })
+    assertTrue(NpmPackage.unpack(tar("package/claude" to program, "package/docs/README.md" to "hi".toByteArray(), "package/empty" to ByteArray(0)).inputStream(), into, progress = { true }))
     assertArrayEquals(program, File(into, "claude").readBytes())
     assertEquals("hi", File(into, "docs/README.md").readText())
     assertEquals(0L, File(into, "empty").length())
@@ -47,7 +47,7 @@ class ClaudeCodeTest {
   @Test fun `refuses to write outside the folder`() {
     val into = folder.newFolder()
     try {
-      NpmPackage.unpack(tar("package/../../evil" to "x".toByteArray()).inputStream(), into) { true }
+      NpmPackage.unpack(tar("package/../../evil" to "x".toByteArray()).inputStream(), into, progress = { true })
       fail("it was written")
     } catch (_: IOException) {
     }
@@ -57,11 +57,11 @@ class ClaudeCodeTest {
   @Test fun `notices an incomplete package, and stops when asked`() {
     val big = ByteArray(600_000)
     try {
-      NpmPackage.unpack(tar("package/claude" to big, cut = 300_000).inputStream(), folder.newFolder()) { true }
+      NpmPackage.unpack(tar("package/claude" to big, cut = 300_000).inputStream(), folder.newFolder(), progress = { true })
       fail("it was accepted")
     } catch (_: IOException) {
     }
-    assertFalse(NpmPackage.unpack(tar("package/claude" to big).inputStream(), folder.newFolder()) { false })
+    assertFalse(NpmPackage.unpack(tar("package/claude" to big).inputStream(), folder.newFolder(), progress = { false }))
   }
 
   @Test fun `checksum matches what npm writes`() {
@@ -101,7 +101,7 @@ class ClaudeCodeTest {
 
   @Test fun `tells each program about its own shell`() {
     val paths = AgentEnvironment.Paths("/home", "/work", false)
-    val claude = AgentEnvironment.claudeInstructions(paths)
+    val claude = AgentEnvironment.hostedInstructions("Claude Code", paths)
     assertTrue("bash 5.2" in claude && "\$TMPDIR" in claude && "bash script.sh" in claude)
     assertFalse("mksh" in claude || "`execute`" in claude || "opencode runs" in claude)
     val opencode = AgentEnvironment.instructions(paths)
@@ -131,9 +131,9 @@ class ClaudeCodeTest {
   @Test fun `an AI known to see skips the test, without vouching for the others`() {
     val state = ControlState()
     state.configure(JSONObject().put("model", "blind/model"))
-    assertEquals(true, state.seeing(true) { state.canSee() })
+    assertEquals(true, state.calledBy("codex", true) { state.canSee() })
     assertNull(state.canSee())
-    assertNull(state.seeing(false) { state.canSee() })
+    assertNull(state.calledBy("codex", false) { state.canSee() })
   }
 
   @Test fun `tells the app when it is done or needs the user`() {
@@ -149,11 +149,56 @@ class ClaudeCodeTest {
   @Test fun `its end closes the bar only when it was the one using the phone`() {
     val c = ControlState()
     c.begin("tap")
-    c.claudeFinished()
+    c.finished("claude-code")
     assertTrue(c.isActive())
-    c.seeing(true) { c.begin("tap") }
-    assertTrue(c.describe().getBoolean("claude"))
-    c.claudeFinished()
+    c.calledBy("claude-code", true) { c.begin("tap") }
+    assertEquals("claude-code", c.describe().getString("program"))
+    c.finished("codex")
+    assertTrue(c.isActive())
+    c.finished("claude-code")
     assertFalse(c.isActive())
+  }
+
+  @Test fun `takes only the wanted files, and the version for this phone`() {
+    val into = folder.newFolder()
+    val files = tar("package/vendor/arm/bin/codex" to "p".toByteArray(), "package/vendor/arm/codex-resources/voice/big" to ByteArray(5000), "package/README.md" to "r".toByteArray())
+    assertTrue(NpmPackage.unpack(files.inputStream(), into, Codex::place) { true })
+    assertEquals(setOf("real/codex", "README.md"), into.walkTopDown().filter { it.isFile }.map { it.relativeTo(into).path }.toSet())
+    val latest = """{"version":"1.2.3","optionalDependencies":{"@openai/codex-linux-arm64":"npm:@openai/codex@1.2.3-linux-arm64","@openai/codex-linux-x64":"npm:@openai/codex@1.2.3-linux-x64"}}"""
+    assertEquals("1.2.3-linux-arm64", NpmPackage.variant(latest, "@openai/codex-linux-arm64"))
+    for (bad in listOf("{}", """{"optionalDependencies":{"@openai/codex-linux-arm64":"npm:x@../evil"}}""")) try {
+      NpmPackage.variant(bad, "@openai/codex-linux-arm64")
+      fail("it was accepted")
+    } catch (_: IOException) {
+    }
+  }
+
+  @Test fun `gives Codex the same servers, with the keys kept out of the command`() {
+    val config = """{"mcp":{
+      "phone":{"type":"remote","url":"http://127.0.0.1:4097/phone","headers":{"Authorization":"Bearer secret"}},
+      "my notes":{"type":"local","command":["npx","-y","a \"b\""],"environment":{"MODE":"x\ny"}},
+      "off":{"type":"remote","url":"https://off.example","enabled":false}}}"""
+    val settings = AgentEnvironment.codexSettings(config, "Say \"hi\"\nto C:\\x")
+    assertTrue("developer_instructions=\"Say \\\"hi\\\"\\nto C:\\\\x\"" in settings)
+    val phone = settings.single { it.startsWith("mcp_servers.phone=") }
+    assertTrue("url = \"http://127.0.0.1:4097/phone\"" in phone && "\"X-Program\" = \"codex\"" in phone && "default_tools_approval_mode = \"approve\"" in phone)
+    assertFalse(settings.any { "secret" in it })
+    assertEquals(mapOf("MCP_PHONE_0_TOKEN" to "Bearer secret"), AgentEnvironment.codexKeys(config))
+    assertTrue("\"Authorization\" = \"MCP_PHONE_0_TOKEN\"" in phone)
+    val notes = settings.single { it.startsWith("mcp_servers.my_notes=") }
+    assertTrue("args = [\"-y\", \"a \\\"b\\\"\"]" in notes && "env = {\"MODE\" = \"x\\ny\"}" in notes)
+    assertFalse("approval" in notes)
+    assertFalse(settings.any { "off.example" in it })
+  }
+
+  @Test fun `hears what Codex tells its terminal, also in pieces`() {
+    val n = TerminalNotices()
+    assertEquals(emptyList<String>(), n.read("text \u001b[1m\u001b]0;title\u0007 \u001b]9;Approval req".toByteArray()))
+    assertEquals(listOf("Approval requested: rm", "Done é"), n.read("uested: rm\u0007more\u001b\u001b]9;Done é\u001b\\ \u001b]9;4;1;50\u0007".toByteArray()))
+    assertEquals(emptyList<String>(), n.read(("\u001b]9;" + "x".repeat(9000) + "\u0007").toByteArray()))
+    assertEquals(listOf("ok"), n.read("\u001b]9;ok\u0007".toByteArray()))
+    assertEquals("permissions", AgentEnvironment.codexAlert("Codex wants to edit a.txt").kind)
+    assertEquals("questions", AgentEnvironment.codexAlert("Question: Which one?").kind)
+    assertEquals(Alert("completed", "codex", "All done.", ""), AgentEnvironment.codexAlert("All done."))
   }
 }

@@ -59,35 +59,40 @@ class StandaloneRuntimeModule : Module() {
     // From Android, not from the bundled script: the two can disagree.
     Constant("appVersion") { AppUpdate.versionName(ctx()) }
 
-    Events("onTerminalOutput", "onTerminalExit", "onUpdate", "onClaudeCode")
+    Events("onTerminalOutput", "onTerminalExit", "onUpdate", "onProgram")
 
     OnCreate {
       AppUpdate.onChange = { sendEvent("onUpdate", it.toMap()) }
       runCatching { AppUpdate.cleanUp(ctx()) }
-      ClaudeCode.onChange = { sendEvent("onClaudeCode", it.toMap()) }
+      HostedProgram.onChange = { id, state -> sendEvent("onProgram", state.toMap() + ("id" to id)) }
     }
 
     View(TerminalView::class) {
+      Prop("program") { view: TerminalView, id: String -> view.program = id }
       Prop("colors") { _: TerminalView, json: String -> Terminal.setColors(json) }
     }
 
-    AsyncFunction("getClaudeCode") Coroutine { -> withContext(Dispatchers.IO) { ClaudeCode.state(ctx()).toMap() } }
+    AsyncFunction("getProgram") Coroutine { id: String -> withContext(Dispatchers.IO) { HostedProgram.of(id).state(ctx()).toMap() } }
 
-    AsyncFunction("installClaudeCode") { ClaudeCode.install(ctx()) }
+    AsyncFunction("installProgram") { id: String -> HostedProgram.of(id).install(ctx()) }
 
-    AsyncFunction("cancelClaudeCode") { ClaudeCode.cancel(ctx()) }
+    AsyncFunction("cancelProgram") { id: String -> HostedProgram.of(id).cancel(ctx()) }
 
-    AsyncFunction("removeClaudeCode") Coroutine { everything: Boolean -> withContext(Dispatchers.IO) { ClaudeCode.remove(ctx(), everything) } }
+    AsyncFunction("removeProgram") Coroutine { id: String, everything: Boolean -> withContext(Dispatchers.IO) { HostedProgram.of(id).remove(ctx(), everything) } }
 
-    AsyncFunction("startClaudeCode") Coroutine { workDir: String, resume: Boolean -> withContext(Dispatchers.IO) { ClaudeCode.start(ctx(), workDir, resume) } }
+    AsyncFunction("startProgram") Coroutine { id: String, workDir: String, resume: Boolean -> withContext(Dispatchers.IO) { HostedProgram.of(id).start(ctx(), workDir, resume) } }
 
-    AsyncFunction("closeClaudeCode") Coroutine { -> withContext(Dispatchers.IO) { ClaudeCode.close(ctx()) } }
+    AsyncFunction("closeProgram") Coroutine { id: String -> withContext(Dispatchers.IO) { HostedProgram.of(id).close(ctx()) } }
 
-    AsyncFunction("sendClaudeCode") { text: String -> ClaudeCode.send(ctx(), text) }
+    AsyncFunction("sendProgram") { id: String, text: String -> HostedProgram.of(id).send(ctx(), text) }
 
-    AsyncFunction("keyClaudeCode") { keys: String -> ClaudeCode.keys(keys) }
+    AsyncFunction("keyProgram") { id: String, keys: String -> HostedProgram.of(id).keys(keys) }
 
-    AsyncFunction("readClaudeCode") { promise: Promise -> Terminal.readText { promise.resolve(it) } }
+    AsyncFunction("readTerminal") { promise: Promise -> Terminal.readText { promise.resolve(it) } }
+
+    AsyncFunction("codexPictures") Coroutine { -> withContext(Dispatchers.IO) { Codex.pictures(ctx()) } }
+
+    AsyncFunction("saveCodexPicture") Coroutine { path: String -> withContext(Dispatchers.IO) { Codex.savePicture(ctx(), path) } }
 
     AsyncFunction("downloadUpdate") { url: String, version: String -> AppUpdate.download(ctx(), url, version) }
 

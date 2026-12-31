@@ -38,8 +38,8 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   private var returnedAt = 0L
   private val vision = HashMap<String, Boolean>()
   private var step = ""
-  /** Claude Code is using the phone, not one of the app's own chats. */
-  private var byClaude = false
+  /** The [HostedProgram] that is using the phone. Null for the app's own chats. */
+  private var program: String? = null
   private var lastUsedAt = 0L
   private var stoppedAt = 0L
   private var barSeenAt = 0L
@@ -119,15 +119,15 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
   }
 
   /** Null when this model has not been tested. */
-  fun canSee(): Boolean? = if (sees.get() == true) true else synchronized(lock) { vision[model] }
+  fun canSee(): Boolean? = if (caller.get()?.sees == true) true else synchronized(lock) { vision[model] }
 
-  private val sees = ThreadLocal<Boolean>()
+  private class Caller(val program: String?, val sees: Boolean)
+  private val caller = ThreadLocal<Caller>()
 
-  /** For a call from an AI other than the chosen [model], known to see pictures. */
-  fun <T> seeing(known: Boolean, what: () -> T): T {
-    if (!known) return what()
-    sees.set(true)
-    try { return what() } finally { sees.remove() }
+  /** For a call from a [HostedProgram], whose AI is not the chosen [model]. */
+  fun <T> calledBy(program: String?, sees: Boolean, what: () -> T): T {
+    caller.set(Caller(program?.takeIf { it.isNotEmpty() }, sees))
+    try { return what() } finally { caller.remove() }
   }
 
   fun setCanSee(value: Boolean?) = synchronized(lock) {
@@ -170,14 +170,14 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
     lock.notifyAll()
   }
 
-  /** Claude Code finished. A chat that is using the phone meanwhile goes on. */
-  fun claudeFinished() = synchronized(lock) { if (byClaude) finish() }
+  /** A program finished. If another one or a chat is using the phone meanwhile, that goes on. */
+  fun finished(by: String) = synchronized(lock) { if (program == by) finish() }
 
   /** Every action goes through here first. */
   fun begin(what: String) = synchronized(lock) {
     checkStopped()
     step = what
-    byClaude = sees.get() == true
+    program = caller.get()?.program
     lastUsedAt = now()
   }
 
@@ -289,7 +289,7 @@ class ControlState(private val file: File? = null, private val now: () -> Long =
       .put("mode", mode)
       .put("unattended", unattended)
       .put("active", active())
-      .put("claude", active() && byClaude)
+      .put("program", program?.takeIf { active() } ?: "")
       .put("step", step)
       .put("dock", dock)
       .put("hidden", hidden)

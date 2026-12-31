@@ -15,7 +15,7 @@ import { useAuth } from "../src/stores/auth"
 import { useConnections } from "../src/stores/connections"
 import { StartupPermissions } from "../src/components/StartupPermissions"
 import { startAssistantSync } from "../src/stores/assistant"
-import { startClaudeCodeSync } from "../src/stores/claude-code"
+import { PROGRAMS, startProgramSync } from "../src/stores/programs"
 import { useStandalone } from "../src/stores/standalone"
 import SetupScreen from "./setup"
 import { useEvents } from "../src/stores/events"
@@ -33,7 +33,7 @@ const queryClient = new QueryClient()
 
 // Top-level screens: they show the menu button and open the sidebar on swipe.
 // Everything else is one level down and keeps Android's Back.
-const isTopLevel = (path: string) => path === "/" || path === "/files" || path === "/terminal" || path === "/claude-code" || path.startsWith("/session/")
+const isTopLevel = (path: string) => path === "/" || path === "/files" || path === "/terminal" || PROGRAMS.some((p) => path === `/${p.id}`) || path.startsWith("/session/")
 const menuButton = () => <MenuButton />
 
 function RootLayout() {
@@ -147,7 +147,7 @@ function RootLayout() {
   }, [])
 
   useEffect(startAssistantSync, [])
-  useEffect(startClaudeCodeSync, [])
+  useEffect(startProgramSync, [])
 
   // Connect/disconnect SSE and load catalog when client changes
   useEffect(() => {
@@ -234,7 +234,9 @@ function RootLayout() {
               <Stack.Screen name="index" options={{ title: "", headerLeft: menuButton }} />
               <Stack.Screen name="files" options={{ title: t("app.files"), headerLeft: menuButton, headerBackVisible: false }} />
               <Stack.Screen name="terminal" options={{ title: t("app.terminal"), headerLeft: menuButton, headerBackVisible: false }} />
-              <Stack.Screen name="claude-code" options={{ title: "Claude Code", headerLeft: menuButton, headerBackVisible: false }} />
+              {PROGRAMS.map((p) => (
+                <Stack.Screen key={p.id} name={p.id} options={{ title: p.title, headerLeft: menuButton, headerBackVisible: false }} />
+              ))}
               <Stack.Screen name="settings" options={{ title: t("app.settings") }} />
               <Stack.Screen name="connections" options={{ title: t("app.servers") }} />
               <Stack.Screen name="providers" options={{ title: t("app.providers") }} />

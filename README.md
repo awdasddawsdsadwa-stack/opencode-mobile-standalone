@@ -14,6 +14,13 @@ A standalone, on-device Android fork of [dzianisv/opencode-mobile](https://githu
 ### Engine
 The native ARM64 `opencode` binary from [bd-loser/opencode-bionic](https://github.com/bd-loser/opencode-bionic) ships as `libopencode.so` and runs in a foreground service (`OpenCodeServerService`) on `127.0.0.1:4096`, protected by a per-install password. It restarts itself after a crash and keeps the CPU awake only while the agent is working. Both opencode 1.x and 2.x are supported.
 
+### Claude Code and Codex (optional)
+The switch at the top of the sidebar opens two other coding assistants, each in a terminal of its own (`HostedProgram.kt`). They aren't part of this app: a button downloads the program, unmodified, from its maker's npm package, and the user signs in inside it. The app never sees that sign-in and doesn't use it for anything else. They get the same folders, MCP servers and phone tools as opencode.
+- **Claude Code** (Anthropic, under Anthropic's terms) needs a program loader that Android lacks, so the app ships musl's.
+- **Codex** (OpenAI, Apache-2.0) is a static program in the app's data folder, which Android won't run directly. `staticld.c` maps it into memory and starts it, and answers for the few files it expects on desktop Linux. Its own sandbox can't work on Android and is off; Android's keeps it inside this app. Pictures it makes are listed under Pictures.
+
+`scripts/native-tools/build.sh` builds these helpers.
+
 ### Phone access (optional)
 Pairing Wireless debugging in Settings > Phone access gives the agent Android's `shell` user (uid 2000), using [flyfishxu/Kadb](https://github.com/flyfishxu/Kadb). It reconnects by itself after a restart as long as Wireless debugging is on.
 
@@ -91,3 +98,7 @@ apktool does not bundle for Linux ARM64, so on-device use is decode-only
 * Native Bionic `opencode` binary: [bd-loser/opencode-bionic](https://github.com/bd-loser/opencode-bionic)
 * Kotlin ADB & Wireless Debugging pairing: [flyfishxu/Kadb](https://github.com/flyfishxu/Kadb)
 * Proxy-rotation recovery concept: [jekooo/opencode-infinite](https://gitlab.com/jekooo/opencode-infinite)
+* Programs shipped for Claude Code and Codex: [musl](https://musl.libc.org) (MIT) with `scripts/native-tools/musl-android.patch`, and unmodified [GNU bash](https://www.gnu.org/software/bash/) 5.2.37 (GPL-3.0-or-later; source at https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz, built by `scripts/native-tools/build.sh`)
+* Terminal: [xterm.js](https://github.com/xtermjs/xterm.js) (MIT)
+
+Claude Code is a product of Anthropic and Codex a product of OpenAI. This app isn't made or endorsed by either.

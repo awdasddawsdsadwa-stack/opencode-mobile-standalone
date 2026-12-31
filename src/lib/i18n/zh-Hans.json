@@ -687,14 +687,9 @@
     "overlayWhy": "用于带停止按钮和聊天的悬浮条。请在列表中找到 OpenCode 并打开",
     "done": "完成"
   },
-  "claudeCode": {
-    "intro": "Anthropic 官方的编程助手，在这部手机的终端里运行。",
-    "account": "你在它里面用自己的 Claude 套餐或 API 账户登录。本应用不会看到你的登录信息。",
-    "shares": "它可以使用与其他聊天相同的文件夹、MCP 服务器、手机访问和手机控制。哪些操作无需询问由它自己的权限模式决定；手机控制始终遵循本应用的设置。",
-    "size": "下载约 165 MB，在手机上占用约 340 MB。建议使用 Wi-Fi。",
-    "terms": "Claude Code 由 Anthropic 制作，适用 Anthropic 的条款。本应用并非由 Anthropic 制作或认可。",
-    "readTerms": "阅读 Anthropic 的条款",
-    "download": "下载 Claude Code",
+  "program": {
+    "size": "下载约 {{download}} MB，在手机上占用约 {{space}} MB。建议使用 Wi-Fi。",
+    "download": "下载 {{name}}",
     "downloading": "正在下载… {{percent}}%",
     "connecting": "正在连接…",
     "unpacking": "正在解压…",
@@ -702,8 +697,8 @@
     "start": "启动",
     "startHint": "在 {{folder}} 中工作",
     "resume": "继续上次聊天",
-    "ended": "Claude Code 已结束。",
-    "endedCode": "Claude Code 出错结束（{{code}}）。原因通常在上面最后几行。",
+    "ended": "{{name}} 已结束。",
+    "endedCode": "{{name}} 出错结束（{{code}}）。原因通常在上面最后几行。",
     "message": "消息",
     "send": "发送",
     "more": "更多",
@@ -714,11 +709,30 @@
     "close": "关闭",
     "update": "获取最新版本",
     "updateHint": "版本 {{version}}",
-    "remove": "移除 Claude Code",
-    "removeTitle": "移除 Claude Code？",
-    "removeMessage": "可释放约 340 MB。可以保留登录和聊天以后再用。",
+    "remove": "移除 {{name}}",
+    "removeTitle": "移除 {{name}}？",
+    "removeMessage": "可释放约 {{space}} MB。可以保留登录和聊天以后再用。",
     "removeKeep": "移除，保留登录",
     "removeAll": "全部移除",
     "empty": "还没有可复制的内容"
+  },
+  "claudeCode": {
+    "intro": "Anthropic 官方的编程助手，在这部手机的终端里运行。",
+    "account": "你在它里面用自己的 Claude 套餐或 API 账户登录。本应用不会看到你的登录信息。",
+    "shares": "它可以使用与其他聊天相同的文件夹、MCP 服务器、手机访问和手机控制。哪些操作无需询问由它自己的权限模式决定；手机控制始终遵循本应用的设置。",
+    "terms": "Claude Code 由 Anthropic 制作，适用 Anthropic 的条款。本应用并非由 Anthropic 制作或认可。",
+    "readTerms": "阅读 Anthropic 的条款"
+  },
+  "codex": {
+    "intro": "OpenAI 官方的编程助手，在这部手机的终端里运行。它也能制作图片。",
+    "account": "你在它里面用自己的 ChatGPT 套餐或 API 密钥登录。本应用不会看到你的登录信息。制作图片需要付费的 ChatGPT 套餐，并且会更快用完额度。",
+    "shares": "它可以使用与其他聊天相同的文件夹、MCP 服务器、手机访问和手机控制。在本应用内，它运行命令和修改文件时不会询问；在其中输入 /permissions 可以更改。手机控制始终遵循本应用的设置。",
+    "terms": "Codex 由 OpenAI 制作，是开源软件（Apache-2.0）。你的账户适用 OpenAI 的条款。本应用并非由 OpenAI 制作或认可。",
+    "readTerms": "阅读 OpenAI 的条款",
+    "pictures": "图片",
+    "picture": "Codex 制作的图片",
+    "noPictures": "还没有图片。让 Codex 做一张吧。",
+    "save": "保存到相册",
+    "saved": "已保存，在相册的 Codex 相簿中。"
   }
 }
